@@ -22,6 +22,7 @@ function finish(code, message) {
 }
 setTimeout(() => finish(1, 'the browser took too long'), 50_000);
 chrome.on('error', (e) => finish(1, e.message));
+process.on('uncaughtException', (e) => finish(1, e.message)); // or the browser would stay behind
 
 const address = await new Promise((found) => {
   let log = '';

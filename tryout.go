@@ -58,13 +58,14 @@ func (a *App) alone() (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-// Night tries Stars nobody asked for, until one works.
-func (a *App) Night(ctx context.Context, byHand bool) error {
+// Night tries Stars nobody asked for, until one works. ready is called once it is certain to start.
+func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 	release, err := a.alone()
 	if err != nil {
 		return err
 	}
 	defer release()
+	ready()
 	defer stayAwake(ctx)()
 	a.tidy(ctx, true)
 	night, err := a.Store.StartNight(byHand, time.Now())

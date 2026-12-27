@@ -1,0 +1,83 @@
+package main
+
+import (
+	"slices"
+	"time"
+)
+
+const (
+	owner     = "Umar"
+	maxReplay = 5
+)
+
+// Replay is what the Replay page plays: real Tryouts, in the order they happened. Paths in it are relative, so the folder can be hosted anywhere.
+type Replay struct {
+	Owner   string       `json:"owner"`
+	Stars   int          `json:"stars"`
+	Tryouts []ReplayItem `json:"tryouts"`
+}
+
+type ReplayItem struct {
+	Repo    string       `json:"repo"`
+	Name    string       `json:"name"`
+	Date    string       `json:"date"`
+	Asked   bool         `json:"asked"` // the Owner named this Star, so no Night picked it
+	Starred string       `json:"starred"`
+	Waited  int          `json:"waited"` // days
+	Seconds int          `json:"seconds"`
+	Took    string       `json:"took"`
+	Steps   []ReplayStep `json:"steps"`
+	Outcome string       `json:"outcome"`
+	Line    string       `json:"line"`
+	Review  string       `json:"review,omitempty"`
+	Shot    string       `json:"shot,omitempty"`
+	Accent  string       `json:"accent,omitempty"`
+	Chose   string       `json:"chose,omitempty"`
+	Open    string       `json:"open,omitempty"` // only for an app on show
+}
+
+type ReplayStep struct {
+	Say string `json:"say"`
+	At  int    `json:"at"` // seconds after the start
+}
+
+// Replayable returns the last few Tryouts that the Owner published, oldest first.
+func (s *Store) Replayable() ([]Tryout, error) {
+	all, err := s.tryouts(`WHERE published = 1 AND ended > 0 AND (outcome IN (?, ?) OR outcome = ? AND decision != '') ORDER BY id DESC LIMIT ?`, failed, needsSecret, works, maxReplay)
+	slices.Reverse(all)
+	return all, err
+}
+
+func (a *App) Replay() (Replay, error) {
+	out := Replay{Owner: owner, Tryouts: []ReplayItem{}}
+	stars, err := a.Store.Stars()
+	if err != nil {
+		return out, err
+	}
+	out.Stars = len(stars)
+	all, err := a.Store.Replayable()
+	if err != nil {
+		return out, err
+	}
+	for _, t := range all {
+		steps, err := a.Store.Steps(t.ID)
+		if err != nil {
+			return out, err
+		}
+		length := t.Ended.Sub(t.Started)
+		x := ReplayItem{Repo: t.Repo, Name: t.Name, Date: t.Started.In(home).Format("2 January 2006"), Asked: t.Night == 0,
+			Starred: t.Starred.In(home).Format("2 January 2006"), Waited: t.Waited(),
+			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision}
+		if t.Shot != "" {
+			x.Shot, x.Accent = "../shots/"+t.Shot, t.Accent
+		}
+		if t.OnShow && t.Bench != "" {
+			x.Open = t.URL
+		}
+		for _, p := range steps { // what was said, never the command or what it printed
+			x.Steps = append(x.Steps, ReplayStep{p.Say, int(p.Started.Sub(t.Started).Seconds())})
+		}
+		out.Tryouts = append(out.Tryouts, x)
+	}
+	return out, nil
+}

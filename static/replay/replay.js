@@ -1,0 +1,162 @@
+// Plays back real Tryouts from data.json. Uses no model and wakes no Bench, so this folder also works on a plain web host.
+const stage = document.querySelector('#stage');
+const dots = document.querySelector('#dots');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PLAY = 9000; // how long the steps of one Tryout take here, at most
+
+// Every text is set as text, never as HTML: much of it comes from a model that read a stranger's repo.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
+const many = (n, what) => `${n.toLocaleString('en')} ${what}${n === 1 ? '' : 's'}`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
+const wait = (ms) => new Promise((ok) => setTimeout(ok, calm ? Math.min(ms, 150) : ms));
+
+function scene(name, ...children) {
+  stage.replaceChildren(el('section', { className: name }, ...children));
+  scrollTo(0, 0);
+}
+
+// Resolves with the value of the button that was pressed, or whose key was.
+function choose(buttons) {
+  return new Promise((ok) => {
+    const pick = (value) => { removeEventListener('keydown', onKey); ok(value); };
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const hit = buttons.find((b) => b.key === e.key.toLowerCase());
+      if (hit) pick(hit.value);
+    };
+    addEventListener('keydown', onKey);
+    for (const b of buttons) b.node.addEventListener('click', () => pick(b.value), { once: true });
+  });
+}
+const button = (label, kind = 'primary') => el('button', { type: 'button', className: `btn btn-${kind} btn-lg`, textContent: label });
+
+async function play(t, n, data) {
+  stage.style.setProperty('--tint', '#5a6acf');
+  const count = el('b', { textContent: '0' });
+  const next = button('Watch the agent try it');
+  scene('waited',
+    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in the night'}` }),
+    el('h1', { textContent: t.repo.split('/')[1] }),
+    el('p', { className: 'huge' }, 'Starred ', t.starred, '. Waited ', count, ' ', t.waited === 1 ? 'day' : 'days', '.'),
+    next);
+  next.focus({ preventScroll: true });
+  const begun = performance.now();
+  (function tick(now) {
+    const part = calm ? 1 : Math.min(1, Math.max(0, now - begun) / 1100);
+    count.textContent = Math.round(t.waited * (1 - (1 - part) ** 3)).toLocaleString('en');
+    if (part < 1) requestAnimationFrame(tick);
+  })(begun);
+  await choose([{ node: next, value: 1 }]);
+
+  // The steps keep their real order and proportions. Only the clock is faster.
+  const list = el('ol', { className: 'steps' });
+  const time = el('time', { textContent: '0:00' });
+  const skip = button('Skip', 'ghost');
+  const short = Math.min(PLAY, Math.max(4000, t.steps.length * 900));
+  scene('trying',
+    el('p', { className: 'clock' }, time, el('span', { textContent: `${t.took}, shown in ${many(Math.round(short / 1000), 'second')}` })),
+    list, skip);
+  let skipped = false;
+  skip.addEventListener('click', () => { skipped = true; });
+  const start = performance.now();
+  let shown = 0;
+  while (!skipped) {
+    const part = calm ? 1 : Math.min(1, (performance.now() - start) / short);
+    time.textContent = clock(part * t.seconds);
+    while (shown < t.steps.length && (t.steps[shown].at <= part * t.seconds || part === 1)) {
+      list.append(el('li', { textContent: t.steps[shown++].say }));
+      while (list.children.length > 7) list.firstChild.remove();
+    }
+    if (part === 1) break;
+    await new Promise(requestAnimationFrame);
+  }
+  if (!skipped) await wait(700);
+
+  if (t.outcome !== 'works') {
+    const on = button('Next');
+    scene('result', el('p', { className: `badge ${t.outcome === 'failed' ? 'red' : 'amber'}`, textContent: t.outcome === 'failed' ? "Didn't run" : 'Needs a key' }),
+      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.line }),
+      el('p', { className: 'quiet', textContent: t.asked ? 'An honest answer is worth having too.' : 'The computer it ran on is already gone. The night goes on.' }), on);
+    on.focus({ preventScroll: true });
+    await choose([{ node: on, value: 1 }]);
+    return null;
+  }
+
+  if (t.accent) stage.style.setProperty('--tint', t.accent);
+  const kept = button('Keep'), tossed = button('Toss', 'secondary');
+  const listen = button('Listen', 'ghost');
+  listen.addEventListener('click', () => {
+    const busy = speechSynthesis.speaking;
+    speechSynthesis.cancel();
+    if (!busy) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(t.review), { lang: 'en-US' }));
+  });
+  const answer = el('div', { className: 'answer' }, kept, tossed, listen);
+  scene('result app',
+    el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` })),
+    el('div', { className: 'words' },
+      el('p', { className: 'quiet', textContent: `Waited ${many(t.waited, 'day')}. Took ${t.took}.` }),
+      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }), answer));
+  const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: tossed, value: 'toss', key: 't' }]);
+  speechSynthesis.cancel();
+
+  const past = { keep: 'kept', toss: 'tossed' };
+  const on = button(n + 1 < data.tryouts.length ? 'Next' : 'The end');
+  answer.replaceChildren(el('p', { className: 'verdict', textContent: `You ${past[mine]} it. ${mine === t.chose ? `So did ${data.owner}.` : `${data.owner} ${past[t.chose]} it.`}` }), on);
+  if (t.open) answer.append(el('a', { className: 'btn btn-secondary btn-lg', href: t.open, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the real app' }));
+  on.focus({ preventScroll: true });
+  await choose([{ node: on, value: 1 }]);
+  return mine;
+}
+
+async function run() {
+  let data;
+  try {
+    const answer = await fetch('data.json');
+    if (!answer.ok) throw new Error(answer.status);
+    data = await answer.json();
+  } catch {
+    scene('start', el('h1', { textContent: "The replay didn't load." }), el('p', { className: 'review', textContent: 'Reload the page to try again.' }));
+    return;
+  }
+  const { tryouts } = data;
+  if (!tryouts.length) {
+    scene('start', el('h1', { textContent: 'Nothing to replay yet.' }), el('p', { className: 'review', textContent: 'The first nights are still being tried.' }),
+      el('a', { className: 'btn btn-primary btn-lg', href: '../wall', textContent: 'See the Wall' }));
+    return;
+  }
+  for (;;) {
+    dots.replaceChildren(...tryouts.map(() => el('li')));
+    const go = button(`Play ${many(tryouts.length, 'real tryout')}`);
+    scene('start',
+      el('h1', { textContent: `${data.owner} starred ${data.stars.toLocaleString('en')} repos to try later.` }),
+      el('p', { className: 'huge', textContent: 'Later never came. So an agent tries them at night, and he wakes up to a running app.' }),
+      el('p', { className: 'review', textContent: 'Everything you are about to see really happened. You choose what to keep.' }), go);
+    go.focus({ preventScroll: true });
+    await choose([{ node: go, value: 1 }]);
+    const mine = [];
+    for (const [n, t] of tryouts.entries()) {
+      dots.children[n].className = 'now';
+      mine.push(await play(t, n, data));
+      dots.children[n].className = 'past';
+    }
+    stage.style.removeProperty('--tint');
+    const chosen = tryouts.map((t, n) => [t.chose, mine[n]]).filter(([, m]) => m);
+    const same = chosen.filter(([a, b]) => a === b).length;
+    const open = tryouts.findLast((t) => t.open);
+    const again = button('Play again', 'ghost');
+    scene('end',
+      el('h1', { textContent: 'Good morning.' }),
+      chosen.length && el('p', { className: 'huge', textContent: `You kept ${chosen.filter(([, m]) => m === 'keep').length} of ${chosen.length}. ${data.owner} kept ${chosen.filter(([a]) => a === 'keep').length}. ${same === chosen.length ? 'You agreed on everything.' : `You agreed on ${same}.`}` }),
+      el('p', { className: 'review', textContent: 'Somebody already built these. They only needed someone to try them.' }),
+      el('div', { className: 'answer' },
+        open && el('a', { className: 'btn btn-primary btn-lg', href: open.open, target: '_blank', rel: 'noopener noreferrer', textContent: `Open ${open.name}, live` }),
+        el('a', { className: `btn btn-${open ? 'secondary' : 'primary'} btn-lg`, href: '../wall', textContent: `See all ${data.stars.toLocaleString('en')}` }), again));
+    await choose([{ node: again, value: 1 }]);
+  }
+}
+addEventListener('pagehide', () => speechSynthesis.cancel());
+run();

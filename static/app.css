@@ -1,0 +1,114 @@
+/* Our own rules. Colours, type, buttons, badges and inputs come from replay/gr8r.css. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-md)/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; }
+a { color: inherit; text-decoration: none; }
+.link { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
+h1, h2, p { margin: 0; text-wrap: pretty; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
+.faint { color: var(--text-3); }
+.gap { flex: 1; }
+.say { padding: 10px 14px; border-radius: var(--r); background: var(--accent-soft); }
+.pulse { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite alternate; }
+@keyframes pulse { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .tile.running { animation: none; } }
+
+/* shell */
+.framed { min-height: 100vh; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; padding: 16px 10px; background: var(--bg-side); border-right: 1px solid var(--border); }
+.side a, .side button { display: block; width: 100%; padding: 7px 10px; border-radius: var(--r-sm); text-align: left; color: var(--text-2); }
+.side a:hover, .side button:hover { background: var(--surface-3); }
+.side [aria-current] { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: var(--shadow-card); }
+.side .brand { color: var(--text); font-weight: 600; margin-bottom: 12px; }
+.framed main { padding: 32px clamp(16px, 4vw, 48px) 110px; display: grid; gap: 28px; align-content: start; }
+
+/* the bar while something runs */
+.live { position: fixed; z-index: 5; inset: auto 16px 16px; max-width: 760px; margin: auto; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 14px; background: var(--text); color: var(--bg); box-shadow: var(--shadow-pop); }
+.live p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live p span { opacity: .75; }
+.live time { font-variant-numeric: tabular-nums; }
+
+/* the Wall */
+.intro { display: grid; gap: 12px; }
+.intro h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.1; letter-spacing: -.03em; font-weight: 600; }
+.intro > p { color: var(--text-2); font-size: var(--fs-lg); }
+.ledger { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 10px 0; }
+.ledger div { display: flex; flex-direction: column-reverse; }
+.ledger dt { font-size: var(--fs-xs); color: var(--text-3); }
+.ledger dd { margin: 0; font-size: var(--fs-2xl); font-weight: 600; letter-spacing: -.02em; }
+.ledger .green dd { color: var(--green); } .ledger .amber dd { color: var(--amber); } .ledger .red dd { color: var(--red); }
+.tools { display: flex; flex-wrap: wrap; gap: 10px; }
+.tools .input { width: min(320px, 100%); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 32px; align-items: start; }
+.split:not(:has(.card)) { grid-template-columns: 1fr; }
+#tiles { display: grid; gap: 22px; }
+#tiles h2 { font-size: var(--fs-md); font-weight: 600; margin-bottom: 8px; }
+#tiles small { font-weight: 400; color: var(--text-4); }
+.tiles { display: flex; flex-wrap: wrap; gap: 5px; }
+.alive { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; margin-bottom: 14px; }
+.alive a { display: grid; gap: 2px; }
+.alive img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; border-radius: var(--r-lg); box-shadow: var(--shadow-card); margin-bottom: 6px; transition: box-shadow var(--dur); }
+.alive a:hover img { box-shadow: var(--shadow-pop); }
+.alive span { color: var(--text-3); font-size: var(--fs); }
+.tile { width: 26px; height: 26px; border-radius: 5px; background: var(--surface-3); overflow: hidden; transition: transform var(--dur) var(--ease); }
+.tile:hover { transform: scale(1.15); background: var(--border-strong); }
+.tile.amber { background: var(--amber); } .tile.red { background: var(--red); } .tile.green { background: var(--green); }
+.tile.shot { width: 119px; height: 88px; }
+.tile.shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.tile.tossed { opacity: .4; }
+.tile.running { background: var(--accent); animation: pulse 1s infinite alternate; }
+#panel { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; border-radius: 14px; }
+.card { display: grid; gap: 12px; padding: 18px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.card h2 { font-size: var(--fs-xl); letter-spacing: -.02em; }
+.card h2 .badge { vertical-align: 3px; letter-spacing: 0; }
+.big { width: 100%; border-radius: var(--r); border: 1px solid var(--border); display: block; }
+
+/* buttons and what the agent did */
+.buttons, .visitors { display: flex; flex-wrap: wrap; gap: 8px; }
+.visitors { margin-left: -11px; }
+.session summary { cursor: pointer; color: var(--text-2); }
+.steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: var(--fs); }
+.steps li { padding-left: 12px; border-left: 2px solid var(--green); }
+.steps .bad { border-color: var(--red); } .steps .busy { border-color: var(--accent); }
+.steps time { color: var(--text-4); }
+.steps pre { max-height: 260px; overflow: auto; margin: 6px 0; padding: 10px; border-radius: var(--r-sm); background: var(--sunken); font: var(--fs-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* the Morning page takes its colour from the app */
+.morning { --tint: #d9a55b; min-height: 100vh; background: color-mix(in oklab, var(--tint) 20%, var(--bg)); padding: 20px clamp(16px, 4vw, 56px) 110px; }
+.morning > header { display: flex; justify-content: space-between; color: var(--text-2); }
+.morning > header nav { display: flex; gap: 18px; }
+.morning main { display: grid; gap: 40px; max-width: 1240px; margin: clamp(20px, 5vh, 56px) auto 0; }
+.morning article { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
+.window { display: block; border-radius: 16px; overflow: hidden; background: var(--surface); box-shadow: 0 30px 60px -24px color-mix(in oklab, var(--tint) 60%, #0008), 0 0 0 1px color-mix(in oklab, var(--tint) 35%, transparent); }
+.window img { display: block; width: 100%; }
+.words { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.words h1, .empty h1 { font-size: clamp(32px, 4.6vw, 58px); line-height: 1.02; letter-spacing: -.04em; font-weight: 600; }
+.wait { color: var(--text-2); }
+.review { font-size: 18px; line-height: 1.55; }
+.done { font-weight: 500; }
+.empty { display: grid; gap: 14px; justify-items: start; padding: 12vh 0; }
+.more h2 { font-size: var(--fs-md); margin-bottom: 8px; }
+.more ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; color: var(--text-2); }
+.more a { color: var(--text); font-weight: 500; margin-right: 6px; }
+
+/* using an app, and the door */
+.using { height: 100vh; display: grid; grid-template-rows: auto 1fr; }
+.using header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.using header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#app { display: grid; } #app iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.wake { place-self: center; padding: 24px; text-align: center; }
+.door { min-height: 100vh; display: grid; place-items: center; }
+.door form { display: grid; gap: 16px; width: min(320px, 90vw); }
+.door h1 { font-size: var(--fs-2xl); letter-spacing: -.02em; }
+.door label { display: grid; gap: 6px; }
+
+@media (max-width: 860px) {
+  .framed { display: block; }
+  .side { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; border: 0; border-bottom: 1px solid var(--border); padding: 8px; }
+  .side a, .side button { width: auto; white-space: nowrap; }
+  .side .brand { margin: 0; }
+  .split, .morning article { grid-template-columns: minmax(0, 1fr); }
+  #panel { position: static; max-height: none; order: -1; scroll-margin-top: 12px; }
+  .using header span { display: none; } .using header b { flex: 1; }
+}

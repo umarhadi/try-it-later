@@ -40,6 +40,9 @@ type Tryout struct {
 	Lessons                     []Lesson
 }
 
+// Waited is how many days the Star waited for this.
+func (t Tryout) Waited() int { return days(t.Starred, t.Started) }
+
 // Lesson is a problem the agent met, and what fixed it.
 type Lesson struct {
 	Problem string `json:"problem"`

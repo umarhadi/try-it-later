@@ -273,7 +273,7 @@ func TestANight(t *testing.T) {
 				}
 				return Answer{Claim: c.outcomes[n-1], Port: 80, Line: "."}, nil
 			}, stars...)
-			if err := a.Night(t.Context(), false); err != nil {
+			if err := a.Night(t.Context(), false, func() {}); err != nil {
 				t.Fatal(err)
 			}
 			all, _ := a.Store.Tryouts()
@@ -331,7 +331,7 @@ func TestOneAtATime(t *testing.T) {
 	f := newFly(t)
 	var a *App
 	a = newApp(t, f, func(ctx context.Context, _ string, _ Hands) (Answer, error) {
-		if err := a.Night(ctx, true); !errors.Is(err, errBusy) {
+		if err := a.Night(ctx, true, func() {}); !errors.Is(err, errBusy) {
 			t.Errorf("a Night started too: %v", err)
 		}
 		return Answer{Claim: failed}, nil

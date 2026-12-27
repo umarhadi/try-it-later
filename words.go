@@ -15,6 +15,15 @@ func some(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
+// many is for big numbers: "2,147 days".
+func many(n int, what string) string {
+	s := some(n, what)
+	if n >= 1000 {
+		s = fmt.Sprintf("%d,%03d %ss", n/1000, n%1000, what)
+	}
+	return s
+}
+
 // days counts whole days between two moments.
 func days(from, to time.Time) int { return int(to.Sub(from).Hours() / 24) }
 

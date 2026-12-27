@@ -1,0 +1,162 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+<title>Try It Later</title>
+<link rel="icon" href="/static/replay/icon.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono&display=swap">
+<link rel="stylesheet" href="/static/replay/gr8r.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>{{end}}
+
+{{define "top"}}{{template "head"}}<body class="framed">
+<nav class="side">
+  <a class="brand" href="/">Try It Later</a>
+  {{if .Owner}}<a href="/morning">Morning</a>{{end}}
+  <a href="/replay/">Replay</a>
+  <a href="/wall"{{if and (eq .Page "wall") (not .Shelf)}} aria-current="page"{{end}}>The Wall</a>
+  <a href="/wall?shelf=1"{{if and (eq .Page "wall") .Shelf}} aria-current="page"{{end}}>Shelf</a>
+  <span class="gap"></span>
+  {{if .Owner}}<form method="post" action="/signout"><button>Sign out</button></form>{{else}}<a href="/signin">Sign in</a>{{end}}
+</nav>
+<main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}{{end}}
+
+{{define "bottom"}}</main>{{template "live" .}}</body></html>{{end}}
+
+{{define "live"}}{{with .Live}}<aside class="live" id="live" hx-get="/live" hx-trigger="every 3s" hx-swap="outerHTML">
+  <span class="pulse"></span>
+  <p><b>{{.Repo}}</b> <span>{{.Say}}</span></p>
+  <time>{{clock .For}}</time>
+  {{if $.Owner}}<a class="btn btn-secondary" href="/wall?star={{.Repo}}">Watch</a>
+  <form method="post" action="/stop"><input type="hidden" name="back" value="/wall"><button class="btn btn-secondary">Stop</button></form>{{end}}
+</aside>{{end}}{{end}}
+
+{{define "badge"}}<span class="badge {{tone .Outcome}}">{{label .Outcome}}</span>{{end}}
+
+{{define "waited"}}Starred {{ago .Starred}}.{{end}}
+
+{{/* ---------- the Wall ---------- */}}
+
+{{define "wall"}}{{template "top" .}}
+<header class="intro">
+  {{if .Shelf}}<h1>The Shelf</h1><p>Kept, asleep, and ready to open.</p>
+  {{else}}<h1>{{.Stars}} repos I meant to try.</h1><p>Every night an agent tries some on a clean computer, until one works.</p>
+  {{with .Ledger}}{{if .Tryouts}}<dl class="ledger">
+    <div><dt>{{if eq .Nights 1}}Night{{else}}Nights{{end}}{{if .ByHand}} ({{.ByHand}} by hand){{end}}</dt><dd>{{.Nights}}</dd></div>
+    <div><dt>Tried</dt><dd>{{.Tryouts}}</dd></div>
+    <div class="green"><dt>Work</dt><dd>{{.Works}}</dd></div>
+    <div class="amber"><dt>Need a key</dt><dd>{{.NeedsSecret}}</dd></div>
+    <div class="red"><dt>Didn't run</dt><dd>{{.Failed}}</dd></div>
+    {{if .Broken}}<div><dt>Our fault</dt><dd>{{.Broken}}</dd></div>{{end}}
+    <div><dt>Kept</dt><dd>{{.Kept}}</dd></div>
+    <div><dt>Usually takes</dt><dd>{{took .Median}}</dd></div>
+  </dl>{{end}}{{end}}{{end}}
+  <div class="tools">
+    <input class="input input-lg" type="search" name="find" value="{{.Find}}" placeholder="Find one, like chat or budget" aria-label="Find a Star"
+      hx-get="/tiles{{if .Shelf}}?shelf=1{{end}}" hx-trigger="input changed delay:250ms, search" hx-target="#tiles" hx-swap="outerHTML">
+    {{if and .Owner (not .Live) (not .Shelf)}}<form method="post" action="/night"><button class="btn btn-primary btn-lg">Start a Night now</button></form>{{end}}
+  </div>
+</header>
+<div class="split">
+  {{template "tiles" .}}
+  <aside id="panel" aria-live="polite">{{template "star" .}}</aside>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "tiles"}}<div id="tiles">{{with .Alive}}<section><h2>Running again</h2><div class="alive">
+{{- range .}}<a href="/wall?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"><img src="/shots/{{.T.Shot}}" alt="" loading="lazy"><b>{{.T.Name}}</b><span>waited {{many .T.Waited "day"}}</span></a>{{end -}}
+</div></section>{{end}}{{range .Years}}
+<section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
+{{- range .Tiles}}<a href="/wall?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if .Shot}} shot{{end}}{{if eq .Decision "toss"}} tossed{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{with .T}}{{with .Shot}}<img src="/shots/{{.}}" alt="" loading="lazy">{{end}}{{end}}</a>{{end -}}
+</div></section>{{else}}<p class="faint">{{if .Shelf}}Nothing on the Shelf yet.{{else}}Nothing found.{{end}}</p>{{end}}</div>{{end}}
+
+{{define "star"}}{{with .Star}}<div class="card">
+  {{with $.T}}{{if .Shot}}<img class="big" src="/shots/{{.Shot}}" alt="What {{.Name}} looks like">{{end}}
+  <h2>{{.Name}} {{template "badge" .}}</h2>
+  <p class="faint">{{template "waited" .}} {{if .Ended.IsZero}}Being tried now.{{else}}Tried {{day .Started}} in {{took (.Ended.Sub .Started)}}.{{end}}</p>
+  {{if .Review}}<p>{{.Review}}</p>{{else}}<p>{{.Line}}</p>{{end}}
+  {{template "buttons" $}}
+  {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{end}}</p>
+  {{if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
+  {{if and $.Owner $.Live (eq $.Live.Repo .Repo)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
+  <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
+</div>{{end}}{{end}}
+
+{{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
+{{define "session"}}{{if .Steps}}<details class="session"><summary>What the agent did</summary>{{template "steps" .}}</details>{{end}}{{end}}
+
+{{define "steps"}}<ol class="steps">{{range .Steps}}<li class="{{if .Ended.IsZero}}busy{{else if .Exit}}bad{{end}}">
+  <p>{{.Say}}{{if not .Ended.IsZero}} <time>{{clock (.Ended.Sub .Started)}}</time>{{end}}</p>
+  {{if or .Cmd .Out}}<details><summary>{{if .Cmd}}Command{{else}}Result{{end}}</summary><pre>{{with .Cmd}}$ {{.}}
+{{end}}{{.Out}}</pre></details>{{end}}</li>{{end}}</ol>{{end}}
+
+{{/* ---------- deciding ---------- */}}
+
+{{define "buttons"}}{{with .T}}{{if and $.Owner (eq .Outcome "works") (not .Bench)}}<p class="faint">Its computer is gone, so it can't be opened any more.</p>{{end}}
+<div class="buttons">
+  {{if $.Canopen}}<a class="btn btn-primary btn-lg" href="/app?id={{.ID}}">Open it</a>{{end}}
+  {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}">Listen</button>{{end}}
+  {{if and $.Owner $.Canopen}}
+    {{if .Decision}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value=""><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Undo {{.Decision}}</button></form>
+      {{if eq .Decision "toss"}}<form method="post" action="/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Delete now</button></form>{{end}}
+    {{else}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value="keep"><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Keep</button></form>
+      <form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value="toss"><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Toss</button></form>{{end}}
+  {{end}}
+  {{if and $.Owner $.CanTry (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-secondary btn-lg">Try it again</button></form>{{end}}
+</div>
+{{if and $.Owner (not .Ended.IsZero)}}<div class="visitors">
+  {{if or .Published (eq .Outcome "failed") (eq .Outcome "needs-secret") .Decision}}{{if ne .Outcome "broke-us"}}<form method="post" action="/publish"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .Published}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .Published}}Take it out of the Replay{{else}}Put it in the Replay{{end}}</button></form>{{end}}{{end}}
+  {{if and $.Canopen (eq .Decision "keep")}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Stop visitors opening it{{else}}Let visitors open it{{end}}</button></form>{{end}}
+</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- the Morning page ---------- */}}
+
+{{define "morning"}}{{template "head"}}<body class="morning"{{with .T}}{{with .Accent}} style="--tint: {{.}}"{{end}}{{end}}>
+<header><p>{{with .T}}{{day .Ended}}{{else}}Good morning{{end}}</p><nav><a href="/wall">The Wall</a> <a href="/wall?shelf=1">Shelf</a></nav></header>
+<main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
+{{with .T}}<article>
+  <a class="window" {{if $.Canopen}}href="/app?id={{.ID}}"{{end}}><img src="/shots/{{.Shot}}" alt="What {{.Name}} looks like"></a>
+  <div class="words">
+    {{if .Decision}}<p class="done">{{if eq .Decision "keep"}}Kept.{{else}}Tossed. It is gone after the next Night.{{end}} That's all for today.</p>{{end}}
+    <h1>{{.Name}}</h1>
+    <p class="wait">Waited {{many .Waited "day"}}. Took {{took (.Ended.Sub .Started)}}.</p>
+    <p class="review">{{.Review}}</p>
+    {{template "buttons" $}}
+    {{template "session" $}}
+    <p><a class="link" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}}</a></p>
+  </div>
+</article>{{else}}<div class="empty"><h1>Nothing to open yet.</h1><p>{{if .Live}}The agent is trying one right now.{{else}}The next Night will look for something.{{end}}</p><a class="btn btn-primary btn-lg" href="/wall">See the Wall</a></div>{{end}}
+{{if .Others}}<section class="more"><h2>Also tried that night</h2><ul>{{range .Others}}<li><a href="/wall?star={{.Repo}}">{{.Name}}</a> {{.Line}}</li>{{end}}</ul></section>{{end}}
+{{if .Earlier}}<section class="more"><h2>Other mornings</h2><ul>{{range .Earlier}}<li><a href="/morning?id={{.ID}}">{{.Name}}</a> {{day .Ended}}{{with .Decision}}, {{if eq . "keep"}}kept{{else}}tossed{{end}}{{end}}</li>{{end}}</ul></section>{{end}}
+</main>{{template "live" .}}</body></html>{{end}}
+
+{{/* ---------- using an app ---------- */}}
+
+{{define "app"}}{{template "head"}}<body class="using">
+{{with .T}}<header>
+  <a class="btn btn-ghost" href="{{if $.Owner}}/morning?id={{.ID}}{{else}}/wall?star={{.Repo}}{{end}}">Back</a>
+  <b>{{.Name}}</b><span class="faint">by <a class="link" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}}</a>, on a Sprite of its own</span>
+  {{if $.Canopen}}<button class="btn btn-secondary" hx-get="/app/frame?id={{.ID}}" hx-target="#app">Reload</button>
+  <a class="btn btn-secondary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">New tab</a>{{end}}
+</header>
+{{if $.Canopen}}<div id="app" hx-get="/app/frame?id={{.ID}}" hx-trigger="load"><p class="wake" role="status"><span class="pulse"></span> Waking {{.Name}}. It was asleep, so this can take 20 seconds.</p></div>
+{{else}}<p class="wake">Its computer is gone, so it can't be opened any more.</p>{{end}}{{end}}
+</body></html>{{end}}
+
+{{/* The sandbox leaves out top navigation, so a stranger's app can't move the dashboard to another page. */}}
+{{define "frame"}}{{with .T}}{{if eq $.Frame "frame"}}<iframe src="{{.URL}}/" title="{{.Name}}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock" allow="fullscreen; autoplay; gamepad"></iframe>
+{{else if eq $.Frame "tab"}}<p class="wake">{{.Name}} is awake, but it doesn't want to be shown inside another page. <a class="btn btn-primary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></p>
+{{else}}<p class="wake">{{.Name}} didn't answer. Press Reload to try once more.</p>{{end}}{{end}}{{end}}
+
+{{define "signin"}}{{template "head"}}<body class="door"><form method="post" action="/signin">
+  <h1>Are you the Owner?</h1>
+  {{with .Say}}<p class="say" role="alert">{{.}}</p>{{end}}
+  <input type="text" name="username" value="owner" autocomplete="username" hidden>
+  <label>Password <input class="input input-lg" type="password" name="password" autocomplete="current-password" required autofocus></label>
+  <button class="btn btn-primary btn-lg">Sign in</button>
+  <p><a class="link faint" href="/wall">Just looking</a></p>
+</form></body></html>{{end}}

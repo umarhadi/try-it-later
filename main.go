@@ -4,6 +4,7 @@
 //	try-it-later try owner/repo     try one Star now
 //	try-it-later night [--by-hand]  try Stars until one works. The timer runs this.
 //	try-it-later serve              the dashboard, on port 8080
+//	try-it-later password < FILE    turn a password into the hash that goes in data/password
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -35,6 +37,19 @@ func main() {
 }
 
 func run(ctx context.Context, dir, base, model string, args []string) error {
+	command := strings.Join(args, " ")
+	if command == "password" {
+		typed, err := io.ReadAll(os.Stdin) // not an argument, so it never shows in a list of processes
+		if err != nil {
+			return err
+		}
+		hash, err := hashPassword(strings.TrimRight(string(typed), "\r\n"))
+		if err != nil {
+			return err
+		}
+		fmt.Println(hash)
+		return nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -58,7 +73,6 @@ func run(ctx context.Context, dir, base, model string, args []string) error {
 		a.Sprites.Token = strings.TrimSpace(string(token))
 	}
 
-	command := strings.Join(args, " ")
 	switch {
 	case command == "stars":
 		if err := a.Refresh(ctx); err != nil {
@@ -82,9 +96,25 @@ func run(ctx context.Context, dir, base, model string, args []string) error {
 		fmt.Printf("%s: %s in %s, %s\n%s\n%s\n%s\n", t.Repo, t.Outcome, took(t.Ended.Sub(t.Started)), some(t.Commands, "command"), t.Line, t.Review, t.URL)
 		return nil
 	case command == "night" || command == "night --by-hand":
-		return a.Night(ctx, command != "night")
+		return a.Night(ctx, command != "night", func() {})
+	case command == "serve":
+		return serve(ctx, a)
 	}
-	return errors.New("usage: try-it-later [-data FOLDER] stars | try OWNER/REPO | night [--by-hand] | serve")
+	return errors.New("usage: try-it-later [-data FOLDER] stars | try OWNER/REPO | night [--by-hand] | serve | password")
+}
+
+func serve(ctx context.Context, a *App) error {
+	site, err := newSite(ctx, a)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: ":8080", Handler: site.handler(), ReadHeaderTimeout: 10 * time.Second}
+	context.AfterFunc(ctx, func() { srv.Close() })
+	log.Print("the dashboard is on http://localhost:8080")
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // readStars goes through the GitHub connector. On a developer's own computer, GITHUB_TOKEN does instead.
