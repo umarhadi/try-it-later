@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fly stands in for Fly.io: the Sprites API, and the public address of every app.
+type fly struct {
+	*httptest.Server
+	mu      sync.Mutex
+	benches map[string]bool // name to asleep
+	calls   []string
+	page    func(asleepOnce bool) Page // what the Bench's browser sees
+	status  int                        // what the app's address answers
+	slept   bool
+	broken  string // a path ending that answers 500
+}
+
+func picture(colours ...color.Color) []byte {
+	m := image.NewRGBA(image.Rect(0, 0, 120, 80))
+	for y := range 80 {
+		for x := range 120 {
+			m.Set(x, y, colours[x*len(colours)/120])
+		}
+	}
+	var b bytes.Buffer
+	png.Encode(&b, m)
+	return b.Bytes()
+}
+
+var goodPage = Page{Text: "Hello", HTML: "<h1>Hello</h1>", PNG: picture(color.White, color.RGBA{200, 40, 40, 255})}
+
+func newFly(t *testing.T) *fly {
+	f := &fly{benches: map[string]bool{}, status: 200, page: func(bool) Page { return goodPage }}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(f.status) })
+	mux.HandleFunc("POST /v1/sprites/{base}/fork", func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		json.NewDecoder(r.Body).Decode(&in)
+		f.benches[in["new_sprite_name"]] = false
+	})
+	bench := func(h func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := f.benches[r.PathValue("name")]; !ok {
+				http.Error(w, "no such sprite", 404)
+				return
+			}
+			h(w, r)
+		}
+	}
+	ok := func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") }
+	mux.HandleFunc("GET /v1/sprites/{name}", bench(ok))
+	mux.HandleFunc("PUT /v1/sprites/{name}/services/http", bench(ok))
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/restart", bench(ok))
+	mux.HandleFunc("GET /v1/sprites/{name}/services", bench(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"services":[{"name":"db","public_url":"https://db.test"},{"name":"http","public_url":%q}]}`, f.URL)
+	}))
+	mux.HandleFunc("POST /v1/sprites/{name}/stop", bench(func(w http.ResponseWriter, r *http.Request) {
+		f.benches[r.PathValue("name")], f.slept = true, true
+		fmt.Fprint(w, "{}")
+	}))
+	mux.HandleFunc("DELETE /v1/sprites/{name}", bench(func(w http.ResponseWriter, r *http.Request) { delete(f.benches, r.PathValue("name")) }))
+	mux.HandleFunc("POST /v1/sprites/{name}/exec", bench(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Argv []string }
+		json.NewDecoder(r.Body).Decode(&in)
+		command, out := in.Argv[2], "done\n"
+		switch {
+		case strings.Contains(command, "look.mjs"):
+			b, _ := json.Marshal(f.page(f.slept))
+			out = string(b)
+		case strings.Contains(command, "base64 -w0"):
+			out = base64.StdEncoding.EncodeToString([]byte("a file"))
+		case strings.Contains(command, "git clone"):
+			out = "0123abcd\n"
+		}
+		fmt.Fprintf(w, "{\"type\":\"stdout\",\"data\":%q}\n{\"type\":\"exec\",\"exit_status\":0}\n", base64.StdEncoding.EncodeToString([]byte(out)))
+	}))
+	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		if f.broken != "" && strings.HasSuffix(r.URL.Path, f.broken) {
+			http.Error(w, "outage", 500)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func star(repo string) Star {
+	return Star{Repo: repo, RunsWith: "index.html", Starred: time.Now().AddDate(-5, 0, 0)}
+}
+
+// says is a model that runs one command and then answers.
+func says(a Answer) Model {
+	return func(_ context.Context, _ string, run Hands) (Answer, error) {
+		run("Reading the instructions", "cat README.md", 0)
+		return a, nil
+	}
+}
+
+var claimsWorks = Answer{Claim: works, Port: 3000, Name: "Hello", Line: "It says hello.", Review: "Keep it."}
+
+func newApp(t *testing.T, f *fly, m Model, stars ...Star) *App {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := openStore(dir + "/try.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.db.Close() })
+	a := &App{Dir: dir, Base: "bench-base", Store: store, Model: m, Web: f.Client(),
+		Sprites: &Sprites{API: f.URL + "/v1", Token: "secret", HTTP: f.Client()},
+		Stars:   func(context.Context, map[string]Star) ([]Star, error) { return stars, nil }}
+	if err := store.SaveStars(stars); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func try(t *testing.T, a *App, repo string) Tryout {
+	t.Helper()
+	got, err := a.Try(t.Context(), repo, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.Store.Tryout(got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
+func TestAStarThatWorks(t *testing.T) {
+	f := newFly(t)
+	a := newApp(t, f, says(claimsWorks), star("ncase/door"))
+	got := try(t, a, "ncase/door")
+	if got.Outcome != works || got.URL != f.URL || got.Shot == "" || got.Review != "Keep it." || got.Commit != "0123abcd" || got.Accent == "" {
+		t.Fatalf("got %+v", got)
+	}
+	if asleep, there := f.benches[got.Bench]; !there || !asleep {
+		t.Fatalf("its Bench should be there and asleep: %v", f.benches)
+	}
+	if !strings.HasPrefix(got.Bench, "bench-door-") || got.Bench == benchName("ncase/door") {
+		t.Fatalf("the name %q can be guessed", got.Bench)
+	}
+	steps, err := a.Store.Steps(got.ID)
+	if err != nil || len(steps) != 4 || steps[2].Say != "Reading the instructions" || steps[2].Ended.IsZero() {
+		t.Fatalf("steps %+v, %v", steps, err)
+	}
+}
+
+func TestAClaimIsChecked(t *testing.T) {
+	blank := Page{HTML: "<div id=root></div>", PNG: picture(color.White)}
+	for name, c := range map[string]struct {
+		page   func(slept bool) Page
+		status int
+		why    string
+	}{
+		"dead":            {status: 502, why: "error 502"},
+		"blank":           {page: func(bool) Page { return blank }, why: "blank"},
+		"loading":         {page: func(bool) Page { p := goodPage; p.Text = "Loading..."; return p }, why: "loading"},
+		"error overlay":   {page: func(bool) Page { p := goodPage; p.HTML += "<vite-error-overlay>"; return p }, why: "error"},
+		"list of files":   {page: func(bool) Page { p := goodPage; p.HTML = "<title>Index of /</title>"; return p }, why: "lists files"},
+		"dies in a sleep": {page: func(slept bool) Page { return map[bool]Page{false: goodPage, true: blank}[slept] }, why: "after a sleep"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFly(t)
+			if c.page != nil {
+				f.page = c.page
+			}
+			if c.status != 0 {
+				f.status = c.status
+			}
+			got := try(t, newApp(t, f, says(claimsWorks), star("a/b")), "a/b")
+			if got.Outcome != failed || !strings.Contains(got.Line, c.why) || got.Review != "" {
+				t.Fatalf("got %s: %q, review %q", got.Outcome, got.Line, got.Review)
+			}
+			if len(f.benches) != 0 || got.Bench != "" || got.URL != "" {
+				t.Fatalf("the Bench is still there: %v, %q", f.benches, got.Bench)
+			}
+		})
+	}
+}
+
+func TestOtherOutcomes(t *testing.T) {
+	busy := func(ctx context.Context, _ string, run Hands) (Answer, error) {
+		for range maxCommands + 1 {
+			run("Again", "false", 0)
+		}
+		return claimsWorks, nil
+	}
+	for name, c := range map[string]struct {
+		model  Model
+		broken string
+		want   string
+	}{
+		"needs a key":         {model: says(Answer{Claim: needsSecret, Line: "It needs a Spotify key."}), want: needsSecret},
+		"too many commands":   {model: busy, want: failed},
+		"the model is down":   {model: func(context.Context, string, Hands) (Answer, error) { return Answer{}, errors.New("usage limit") }, want: brokeUs},
+		"a claim we can't be": {model: says(Answer{Claim: "maybe"}), want: brokeUs},
+		"Fly.io is down":      {model: says(claimsWorks), broken: "/services/http", want: brokeUs},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFly(t)
+			f.broken = c.broken
+			a := newApp(t, f, c.model, star("a/b"))
+			if got := try(t, a, "a/b"); got.Outcome != c.want || got.Line == "" {
+				t.Fatalf("got %s: %q", got.Outcome, got.Line)
+			}
+			if len(f.benches) != 0 {
+				t.Fatalf("left behind: %v", f.benches)
+			}
+			left, _ := a.Store.Pickable()
+			if again := len(left) == 1; again != (c.want == brokeUs) {
+				t.Fatalf("can be picked again: %v", again)
+			}
+		})
+	}
+}
+
+func TestTheOwnerStopsIt(t *testing.T) {
+	f := newFly(t)
+	var a *App
+	a = newApp(t, f, func(ctx context.Context, _ string, _ Hands) (Answer, error) {
+		a.Store.AskStop()
+		<-ctx.Done()
+		return Answer{}, ctx.Err()
+	}, star("a/b"))
+	got := try(t, a, "a/b")
+	left, _ := a.Store.Pickable()
+	if got.Outcome != stopped || len(f.benches) != 0 || len(left) != 1 {
+		t.Fatalf("got %s, Benches %v, can be picked %v", got.Outcome, f.benches, left)
+	}
+	if l, _ := a.Store.Ledger(); l.Tryouts != 0 {
+		t.Fatalf("it is in the Ledger: %+v", l)
+	}
+}
+
+func TestANight(t *testing.T) {
+	stars := []Star{star("a/1"), star("a/2"), star("a/3"), star("a/4"), star("a/5"), star("a/6"), star("a/7"), star("a/react-starter")}
+	for name, c := range map[string]struct {
+		outcomes []string
+		want     int
+	}{
+		"until one works":     {[]string{failed, needsSecret, works, works}, 3},
+		"five at most":        {[]string{failed, failed, failed, failed, failed, failed}, 5},
+		"not if it's our own": {[]string{failed, brokeUs, works}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, n := newFly(t), 0
+			a := newApp(t, f, func(context.Context, string, Hands) (Answer, error) {
+				n++
+				if c.outcomes[n-1] == brokeUs {
+					return Answer{}, errors.New("down")
+				}
+				return Answer{Claim: c.outcomes[n-1], Port: 80, Line: "."}, nil
+			}, stars...)
+			if err := a.Night(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			all, _ := a.Store.Tryouts()
+			seen := map[string]bool{}
+			for _, x := range all {
+				if seen[x.Repo] || x.Repo == "a/react-starter" || x.Night == 0 {
+					t.Fatalf("shouldn't have been picked: %+v", x)
+				}
+				seen[x.Repo] = true
+			}
+			l, _ := a.Store.Ledger()
+			if len(all) != c.want || l.Nights != 1 || l.ByHand != 0 || l.Tryouts != c.want {
+				t.Fatalf("%d Tryouts, want %d. %+v", len(all), c.want, l)
+			}
+		})
+	}
+}
+
+func TestTossedUntilTheNextNight(t *testing.T) {
+	f := newFly(t)
+	a := newApp(t, f, says(claimsWorks), star("a/1"), star("a/2"), star("a/3"))
+	kept, tossed, undone := try(t, a, "a/1"), try(t, a, "a/2"), try(t, a, "a/3")
+	a.Store.Decide(kept.ID, keep, time.Now())
+	a.Store.Decide(tossed.ID, toss, time.Now())
+	a.Store.Decide(undone.ID, toss, time.Now())
+	a.Store.Decide(undone.ID, "", time.Now())
+	a.tidy(t.Context(), false)
+	if len(f.benches) != 3 {
+		t.Fatalf("tossed too early: %v", f.benches)
+	}
+	a.tidy(t.Context(), true)
+	if _, there := f.benches[tossed.Bench]; there || len(f.benches) != 2 {
+		t.Fatalf("left: %v", f.benches)
+	}
+	if got, _ := a.Store.Tryout(tossed.ID); got.Bench != "" || got.Outcome != works {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAfterACrash(t *testing.T) {
+	f := newFly(t)
+	a := newApp(t, f, says(claimsWorks), star("a/b"))
+	f.benches["bench-b-lost"] = false
+	x := Tryout{Repo: "a/b", Started: time.Now()}
+	a.Store.StartTryout(&x)
+	x.Bench = "bench-b-lost"
+	a.Store.SaveRun(x)
+	a.tidy(t.Context(), false)
+	if got, _ := a.Store.Tryout(x.ID); got.Outcome != brokeUs || len(f.benches) != 0 {
+		t.Fatalf("got %+v, Benches %v", got, f.benches)
+	}
+}
+
+func TestOneAtATime(t *testing.T) {
+	f := newFly(t)
+	var a *App
+	a = newApp(t, f, func(ctx context.Context, _ string, _ Hands) (Answer, error) {
+		if err := a.Night(ctx, true); !errors.Is(err, errBusy) {
+			t.Errorf("a Night started too: %v", err)
+		}
+		return Answer{Claim: failed}, nil
+	}, star("a/b"))
+	try(t, a, "a/b")
+	if _, err := a.Try(t.Context(), "someone/else", func() { t.Error("it started") }); !errors.Is(err, errNotStar) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestStarsFromGitHub(t *testing.T) {
+	looked := []string{}
+	var mu sync.Mutex
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/user/starred" && r.URL.Query().Get("page") == "1":
+			fmt.Fprint(w, `[{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/web","default_branch":"main","pushed_at":"1"}},
+{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/secret","default_branch":"main","pushed_at":"1","private":true}},
+{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/old","default_branch":"main","pushed_at":"1","archived":true}},
+{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/lib","default_branch":"main","pushed_at":"1"}},
+{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/known","default_branch":"main","pushed_at":"1"}}]`)
+		case r.URL.Path == "/user/starred":
+			fmt.Fprint(w, `[]`)
+		case strings.HasSuffix(r.URL.Path, "package.json"):
+			fmt.Fprint(w, `{"scripts":{"dev":"vite"}}`)
+		default:
+			looked = append(looked, r.URL.Path)
+			if strings.Contains(r.URL.Path, "a/web") {
+				fmt.Fprint(w, `{"tree":[{"path":"package.json"},{"path":"Dockerfile"}]}`)
+			} else {
+				fmt.Fprint(w, `{"tree":[{"path":"README.md"}]}`)
+			}
+		}
+	}))
+	defer s.Close()
+	g := &GitHub{Base: s.URL, HTTP: s.Client()}
+	got, err := g.Scan(t.Context(), map[string]Star{"a/known": {Pushed: "1", RunsWith: "index.html"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := map[string]string{}
+	for _, x := range got {
+		why[x.Repo] = x.RunsWith
+	}
+	if len(got) != 4 || why["a/web"] != "npm:dev Dockerfile" || why["a/old"] != "" || why["a/lib"] != "" || why["a/known"] != "index.html" {
+		t.Fatalf("got %v", why)
+	}
+	slices.Sort(looked)
+	if len(looked) != 2 || strings.Contains(strings.Join(looked, " "), "secret") {
+		t.Fatalf("looked at %v", looked)
+	}
+}
+
+func TestTheModelsOnlyTool(t *testing.T) {
+	var ran string
+	address, stop, err := serveHands(func(say, command string, seconds int) string {
+		ran = fmt.Sprint(say, "|", command, "|", seconds)
+		return "it printed this"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ask := func(body string) string {
+		res, err := http.Post(address, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var b bytes.Buffer
+		b.ReadFrom(res.Body)
+		return b.String()
+	}
+	if got := ask(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); strings.Count(got, `"inputSchema"`) != 1 {
+		t.Fatalf("tools: %s", got)
+	}
+	got := ask(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"say":"Look","command":"ls","seconds":9}}}`)
+	if ran != "Look|ls|9" || !strings.Contains(got, "it printed this") {
+		t.Fatalf("ran %q, answered %s", ran, got)
+	}
+}

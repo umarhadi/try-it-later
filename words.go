@@ -1,0 +1,39 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+// home is where the Owner lives. Indonesia has no summer time, so this needs no time zone database.
+var home = time.FixedZone("WIB", 7*60*60)
+
+func some(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// days counts whole days between two moments.
+func days(from, to time.Time) int { return int(to.Sub(from).Hours() / 24) }
+
+func ago(then, now time.Time) string {
+	switch d := days(then, now); {
+	case d < 1:
+		return "today"
+	case d < 60:
+		return some(d, "day") + " ago"
+	case d < 730:
+		return some(d/30, "month") + " ago"
+	default:
+		return some(d/365, "year") + " ago"
+	}
+}
+
+func took(d time.Duration) string {
+	if d < 90*time.Second {
+		return some(int(d.Round(time.Second).Seconds()), "second")
+	}
+	return some(int(d.Round(time.Minute).Minutes()), "minute")
+}

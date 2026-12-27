@@ -1,0 +1,373 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// How a Tryout can end. Code decides, never the model.
+const (
+	works       = "works"
+	needsSecret = "needs-secret"
+	failed      = "failed"
+	brokeUs     = "broke-us" // our own fault, so the Star gets another chance
+	stopped     = "stopped"  // by the Owner, and it gets another chance too
+)
+
+const (
+	keep = "keep"
+	toss = "toss"
+)
+
+// Tryout is one attempt to get one Star running.
+type Tryout struct {
+	ID, Night                   int64 // Night is 0 when the Owner asked for this Star
+	Repo                        string
+	Starred                     time.Time
+	Started, Ended              time.Time // Ended is zero while it runs
+	Outcome, Name, Line, Review string
+	Commit                      string
+	Port, Commands              int
+	Bench, URL, Shot, Accent    string // Bench is empty once it is gone
+	Decision                    string
+	Decided                     time.Time
+	Published, OnShow           bool // what the Owner lets a Visitor see
+	Lessons                     []Lesson
+}
+
+// Lesson is a problem the agent met, and what fixed it.
+type Lesson struct {
+	Problem string `json:"problem"`
+	Fix     string `json:"fix"`
+}
+
+// Step is one thing that happened during a Tryout. Cmd and Out are for the Owner only.
+type Step struct {
+	N              int
+	Say, Cmd, Out  string
+	Exit           int
+	Started, Ended time.Time
+}
+
+// Night is one run of the timer, or of the Owner's own command.
+type Night struct {
+	ID             int64
+	ByHand         bool
+	Started, Ended time.Time
+}
+
+type Store struct{ db *sql.DB }
+
+const tables = `
+CREATE TABLE IF NOT EXISTS stars(repo TEXT PRIMARY KEY, description TEXT, language TEXT, runs_with TEXT, starred INTEGER, pushed TEXT);
+CREATE TABLE IF NOT EXISTS nights(id INTEGER PRIMARY KEY AUTOINCREMENT, by_hand INTEGER, started INTEGER, ended INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night INTEGER, repo TEXT, starred INTEGER, started INTEGER, ended INTEGER DEFAULT 0,
+  outcome TEXT DEFAULT '', name TEXT DEFAULT '', line TEXT DEFAULT '', review TEXT DEFAULT '', commit_id TEXT DEFAULT '', port INTEGER DEFAULT 0, commands INTEGER DEFAULT 0,
+  bench TEXT DEFAULT '', url TEXT DEFAULT '', shot TEXT DEFAULT '', accent TEXT DEFAULT '', decision TEXT DEFAULT '', decided INTEGER DEFAULT 0,
+  published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));`
+
+// openStore opens the one file that the dashboard and a Night share, each from its own process.
+func openStore(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(tables); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db}, nil
+}
+
+func ms(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func at(v int64) time.Time {
+	if v == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(v)
+}
+
+func (s *Store) exec(q string, args ...any) error {
+	_, err := s.db.Exec(q, args...)
+	return err
+}
+
+// SaveStars replaces the whole list, so a Star that was removed or made private disappears.
+func (s *Store) SaveStars(stars []Star) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM stars`); err != nil {
+		return err
+	}
+	for _, x := range stars {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO stars VALUES(?,?,?,?,?,?)`, x.Repo, x.Description, x.Language, x.RunsWith, ms(x.Starred), x.Pushed); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Stars() ([]Star, error) {
+	rows, err := s.db.Query(`SELECT repo, description, language, runs_with, starred, pushed FROM stars ORDER BY starred DESC, repo`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Star
+	for rows.Next() {
+		var x Star
+		var when int64
+		if err := rows.Scan(&x.Repo, &x.Description, &x.Language, &x.RunsWith, &when, &x.Pushed); err != nil {
+			return nil, err
+		}
+		x.Starred = at(when)
+		all = append(all, x)
+	}
+	return all, rows.Err()
+}
+
+// Pickable are the Stars a Night may choose from.
+func (s *Store) Pickable() ([]Star, error) {
+	stars, err := s.Stars()
+	if err != nil {
+		return nil, err
+	}
+	tried, err := s.Tryouts()
+	if err != nil {
+		return nil, err
+	}
+	done := map[string]bool{}
+	for _, t := range tried {
+		if t.Outcome != brokeUs && t.Outcome != stopped {
+			done[t.Repo] = true
+		}
+	}
+	return slices.DeleteFunc(stars, func(x Star) bool { return x.RunsWith == "" || x.Dull() || done[x.Repo] }), nil
+}
+
+const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons`
+
+// Tryouts returns the newest first.
+func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
+
+func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Tryout
+	for rows.Next() {
+		var t Tryout
+		var starred, started, ended, decided int64
+		var lessons string
+		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
+			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons); err != nil {
+			return nil, err
+		}
+		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
+		if err := json.Unmarshal([]byte(lessons), &t.Lessons); err != nil {
+			return nil, err
+		}
+		all = append(all, t)
+	}
+	return all, rows.Err()
+}
+
+var errNoTryout = errors.New("there is no such Tryout")
+
+func (s *Store) Tryout(id int64) (Tryout, error) {
+	all, err := s.tryouts(`WHERE id = ?`, id)
+	if err != nil {
+		return Tryout{}, err
+	}
+	if len(all) == 0 {
+		return Tryout{}, errNoTryout
+	}
+	return all[0], nil
+}
+
+// Running returns the Tryout that is under way, if there is one.
+func (s *Store) Running() (Tryout, bool, error) {
+	all, err := s.tryouts(`WHERE ended = 0 ORDER BY id DESC LIMIT 1`)
+	if err != nil || len(all) == 0 {
+		return Tryout{}, false, err
+	}
+	return all[0], true, nil
+}
+
+func (s *Store) StartTryout(t *Tryout) error {
+	r, err := s.db.Exec(`INSERT INTO tryouts(night, repo, starred, started, name) VALUES(?,?,?,?,?)`, t.Night, t.Repo, ms(t.Starred), ms(t.Started), t.Name)
+	if err != nil {
+		return err
+	}
+	t.ID, err = r.LastInsertId()
+	return err
+}
+
+// SaveRun stores what the Tryout itself finds out. The Owner's choices are stored apart, so neither overwrites the other.
+func (s *Store) SaveRun(t Tryout) error {
+	lessons, err := json.Marshal(append([]Lesson{}, t.Lessons...))
+	if err != nil {
+		return err
+	}
+	return s.exec(`UPDATE tryouts SET ended=?, outcome=?, name=?, line=?, review=?, commit_id=?, port=?, commands=?, bench=?, url=?, shot=?, accent=?, lessons=? WHERE id=?`,
+		ms(t.Ended), t.Outcome, t.Name, t.Line, t.Review, t.Commit, t.Port, t.Commands, t.Bench, t.URL, t.Shot, t.Accent, string(lessons), t.ID)
+}
+
+// Decide records keep, toss, or "" to undo. An app that isn't kept is no longer on show.
+func (s *Store) Decide(id int64, what string, when time.Time) error {
+	if what == "" {
+		when = time.Time{}
+	}
+	return s.exec(`UPDATE tryouts SET decision=?, decided=?, on_show = on_show AND ? WHERE id=?`, what, ms(when), what == keep, id)
+}
+
+func (s *Store) Publish(id int64, yes bool) error {
+	return s.exec(`UPDATE tryouts SET published=? WHERE id=?`, yes, id)
+}
+
+func (s *Store) Show(id int64, yes bool) error {
+	return s.exec(`UPDATE tryouts SET on_show=? WHERE id=?`, yes, id)
+}
+
+// Gone records that a Tryout's Bench no longer exists.
+func (s *Store) Gone(id int64) error {
+	return s.exec(`UPDATE tryouts SET bench='', url='', on_show=0 WHERE id=?`, id)
+}
+
+func (s *Store) AskStop() error { return s.exec(`UPDATE tryouts SET stop=1 WHERE ended=0`) }
+
+func (s *Store) StopAsked(id int64) bool {
+	var stop bool
+	return s.db.QueryRow(`SELECT stop FROM tryouts WHERE id=?`, id).Scan(&stop) == nil && stop
+}
+
+func (s *Store) StartNight(byHand bool, when time.Time) (int64, error) {
+	r, err := s.db.Exec(`INSERT INTO nights(by_hand, started) VALUES(?,?)`, byHand, ms(when))
+	if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
+}
+
+func (s *Store) EndNight(id int64, when time.Time) error {
+	return s.exec(`UPDATE nights SET ended=? WHERE id=?`, ms(when), id)
+}
+
+// Nights returns the newest first.
+func (s *Store) Nights() ([]Night, error) {
+	rows, err := s.db.Query(`SELECT id, by_hand, started, ended FROM nights ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Night
+	for rows.Next() {
+		var n Night
+		var started, ended int64
+		if err := rows.Scan(&n.ID, &n.ByHand, &started, &ended); err != nil {
+			return nil, err
+		}
+		n.Started, n.Ended = at(started), at(ended)
+		all = append(all, n)
+	}
+	return all, rows.Err()
+}
+
+func (s *Store) StartStep(tryout int64, n int, say, cmd string, when time.Time) error {
+	return s.exec(`INSERT INTO steps(tryout, n, say, cmd, started) VALUES(?,?,?,?,?)`, tryout, n, say, cmd, ms(when))
+}
+
+func (s *Store) EndStep(tryout int64, n int, out string, exit int, when time.Time) error {
+	return s.exec(`UPDATE steps SET out=?, exit=?, ended=? WHERE tryout=? AND n=?`, out, exit, ms(when), tryout, n)
+}
+
+func (s *Store) Steps(tryout int64) ([]Step, error) {
+	rows, err := s.db.Query(`SELECT n, say, cmd, out, exit, started, ended FROM steps WHERE tryout=? ORDER BY n`, tryout)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Step
+	for rows.Next() {
+		var x Step
+		var started, ended int64
+		if err := rows.Scan(&x.N, &x.Say, &x.Cmd, &x.Out, &x.Exit, &started, &ended); err != nil {
+			return nil, err
+		}
+		x.Started, x.Ended = at(started), at(ended)
+		all = append(all, x)
+	}
+	return all, rows.Err()
+}
+
+// Ledger is the honest count, made from what really happened. A Tryout the Owner stopped is not in it.
+type Ledger struct {
+	Nights, ByHand, Tryouts            int
+	Works, NeedsSecret, Failed, Broken int
+	Kept, Tossed                       int
+	Median                             time.Duration
+}
+
+func (s *Store) Ledger() (l Ledger, err error) {
+	nights, err := s.Nights()
+	if err != nil {
+		return l, err
+	}
+	for _, n := range nights {
+		l.Nights++
+		if n.ByHand {
+			l.ByHand++
+		}
+	}
+	all, err := s.Tryouts()
+	if err != nil {
+		return l, err
+	}
+	var took []time.Duration
+	for _, t := range all {
+		if t.Ended.IsZero() || t.Outcome == stopped {
+			continue
+		}
+		l.Tryouts++
+		switch t.Outcome {
+		case works:
+			l.Works++
+		case needsSecret:
+			l.NeedsSecret++
+		case failed:
+			l.Failed++
+		default:
+			l.Broken++
+		}
+		switch t.Decision {
+		case keep:
+			l.Kept++
+		case toss:
+			l.Tossed++
+		}
+		took = append(took, t.Ended.Sub(t.Started))
+	}
+	if len(took) > 0 {
+		slices.Sort(took)
+		l.Median = took[len(took)/2]
+	}
+	return l, nil
+}

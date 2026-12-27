@@ -1,0 +1,406 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	mathrand "math/rand/v2"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	maxTryouts  = 5 // in one Night
+	maxCommands = 40
+	maxTime     = 25 * time.Minute
+	maxCheck    = 8 * time.Minute
+	maxSource   = 16 << 20
+)
+
+// App is the control plane: the trusted half, which never runs a Star's code.
+type App struct {
+	Dir      string // where data lives
+	Base     string // the clean Sprite that every Bench is a copy of
+	Store    *Store
+	Sprites  *Sprites
+	Model    Model
+	Stars    func(ctx context.Context, known map[string]Star) ([]Star, error)
+	Web      *http.Client // for visiting apps
+	Patience Patience
+}
+
+var (
+	errBusy    = errors.New("another Tryout is running")
+	errStopped = errors.New("stopped by the Owner")
+	errTime    = errors.New("ran out of time")
+	errNotStar = errors.New("that isn't one of the Owner's public Stars")
+)
+
+// alone makes sure only one Tryout or Night runs, also across processes. The lock ends with the process.
+func (a *App) alone() (release func(), err error) {
+	f, err := os.OpenFile(filepath.Join(a.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		f.Close()
+		return nil, errBusy
+	}
+	return func() { f.Close() }, nil
+}
+
+// Night tries Stars nobody asked for, until one works.
+func (a *App) Night(ctx context.Context, byHand bool) error {
+	release, err := a.alone()
+	if err != nil {
+		return err
+	}
+	defer release()
+	defer stayAwake(ctx)()
+	a.tidy(ctx, true)
+	night, err := a.Store.StartNight(byHand, time.Now())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := a.Store.EndNight(night, time.Now()); err != nil {
+			log.Printf("ending the Night: %v", err)
+		}
+	}()
+	if err := a.Refresh(ctx); err != nil {
+		log.Printf("reading the Stars: %v", err) // yesterday's list will do
+	}
+	for range maxTryouts {
+		stars, err := a.Store.Pickable()
+		if err != nil {
+			return err
+		}
+		if len(stars) == 0 {
+			return errors.New("there is no Eligible Star left to try")
+		}
+		t, err := a.tryout(ctx, stars[mathrand.IntN(len(stars))], night)
+		if err != nil {
+			return err
+		}
+		log.Printf("%s: %s. %s", t.Repo, t.Outcome, t.Line)
+		if t.Outcome == works || t.Outcome == brokeUs || t.Outcome == stopped {
+			break
+		}
+	}
+	return nil
+}
+
+// Try makes one Tryout of a Star the Owner names. ready is called once it is certain to start.
+func (a *App) Try(ctx context.Context, repo string, ready func()) (t Tryout, err error) {
+	release, err := a.alone()
+	if err != nil {
+		return t, err
+	}
+	defer release()
+	stars, err := a.Store.Stars()
+	if err != nil {
+		return t, err
+	}
+	for _, s := range stars {
+		if strings.EqualFold(s.Repo, repo) {
+			ready()
+			defer stayAwake(ctx)()
+			a.tidy(ctx, false)
+			return a.tryout(ctx, s, 0)
+		}
+	}
+	return t, errNotStar
+}
+
+// Refresh reads the Owner's Stars again.
+func (a *App) Refresh(ctx context.Context) error {
+	old, err := a.Store.Stars()
+	if err != nil {
+		return err
+	}
+	known := map[string]Star{}
+	for _, s := range old {
+		known[s.Repo] = s
+	}
+	stars, err := a.Stars(ctx, known)
+	if err != nil {
+		return err
+	}
+	if len(stars) == 0 {
+		return errors.New("GitHub returned no Stars")
+	}
+	return a.Store.SaveStars(stars)
+}
+
+// tidy finishes what a crash left behind. At the start of a Night it also destroys what the Owner tossed.
+func (a *App) tidy(ctx context.Context, night bool) {
+	all, err := a.Store.Tryouts()
+	if err != nil {
+		log.Printf("tidying: %v", err)
+		return
+	}
+	for _, t := range all {
+		if t.Ended.IsZero() {
+			t.Ended, t.Outcome, t.Line = time.Now(), brokeUs, "The control plane stopped in the middle of it."
+			a.discard(ctx, &t)
+			if err := a.Store.SaveRun(t); err != nil {
+				log.Printf("tidying %s: %v", t.Repo, err)
+			}
+			continue
+		}
+		tossed := night && t.Decision == toss
+		if t.Bench != "" && (tossed || t.Outcome != works) { // a failed one still has a Bench if destroying it went wrong
+			if a.discard(ctx, &t); t.Bench != "" {
+				continue
+			}
+			if err := a.Store.Gone(t.ID); err != nil {
+				log.Printf("tidying %s: %v", t.Repo, err)
+			}
+		}
+	}
+}
+
+// discard destroys a Tryout's Bench. The name stays if that fails, so it is tried again later.
+func (a *App) discard(ctx context.Context, t *Tryout) {
+	if t.Bench == "" {
+		return
+	}
+	if err := a.Sprites.Destroy(ctx, t.Bench); err != nil {
+		log.Printf("destroying %s: %v", t.Bench, err)
+		return
+	}
+	t.Bench, t.URL = "", ""
+}
+
+var notInNames = regexp.MustCompile(`[^a-z0-9]+`)
+
+// benchName can't be guessed from the Star, because whoever knows it can open the app.
+// The public address puts "http--", "--default--" and the organization around it, and all of that has to fit in 63 characters.
+func benchName(repo string) string {
+	_, name, _ := strings.Cut(strings.ToLower(repo), "/")
+	name = strings.Trim(notInNames.ReplaceAllString(name, "-"), "-")
+	name = strings.Trim(name[:min(len(name), 15)], "-")
+	if name == "" {
+		name = "star"
+	}
+	return "bench-" + name + "-" + strings.ToLower(rand.Text()[:10])
+}
+
+type stepper func(say, cmd string) (done func(out string, exit int))
+
+// tryout tries one Star on a Bench of its own. An error means it could not even be written down.
+func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, err error) {
+	_, short, _ := strings.Cut(star.Repo, "/")
+	t = Tryout{Night: night, Repo: star.Repo, Starred: star.Starred, Started: time.Now(), Name: short}
+	if err := a.Store.StartTryout(&t); err != nil {
+		return t, err
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	go func() { // the button may be pressed in another process
+		for pause(ctx, time.Second) == nil {
+			if a.Store.StopAsked(t.ID) {
+				cancel(errStopped)
+			}
+		}
+	}()
+
+	n := 0
+	step := func(say, cmd string) func(out string, exit int) {
+		n++
+		mine := n
+		if err := a.Store.StartStep(t.ID, mine, clip(say, 200), cmd, time.Now()); err != nil {
+			log.Printf("writing a step: %v", err)
+		}
+		return func(out string, exit int) {
+			if err := a.Store.EndStep(t.ID, mine, out, exit, time.Now()); err != nil {
+				log.Printf("writing a step: %v", err)
+			}
+		}
+	}
+
+	outcome, line, err := a.attempt(ctx, &t, step)
+	if errors.Is(context.Cause(ctx), errStopped) {
+		outcome, line = stopped, "You stopped it, so it can still be picked."
+	} else if err != nil {
+		outcome, line = brokeUs, "Something of ours broke, so it gets another chance."
+		log.Printf("trying %s: %v", t.Repo, err)
+		step(line, "")(err.Error(), 1)
+	}
+	t.Outcome, t.Line, t.Ended = outcome, line, time.Now()
+
+	after, done := context.WithTimeout(context.WithoutCancel(parent), time.Minute)
+	defer done()
+	if t.Outcome == works {
+		if err := a.Sprites.Stop(after, t.Bench); err != nil {
+			log.Printf("putting %s to sleep: %v", t.Bench, err)
+		}
+	} else {
+		a.discard(after, &t)
+		if err := os.RemoveAll(a.kit(t.ID)); err != nil {
+			log.Printf("removing a kit: %v", err)
+		}
+	}
+	return t, a.Store.SaveRun(t)
+}
+
+func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, line string, err error) {
+	done := step("Getting a clean computer", "")
+	t.Bench = benchName(t.Repo) // written down before it exists, so a crash can't leave it behind
+	if err := a.Store.SaveRun(*t); err != nil {
+		return "", "", err
+	}
+	if err := a.Sprites.Fork(ctx, a.Base, "v1", t.Bench); err != nil {
+		return "", "", err
+	}
+	done("", 0)
+
+	done = step("Downloading "+t.Repo, "")
+	out, exit, err := a.Sprites.Exec(ctx, t.Bench, "cd /home/sprite && git clone --quiet --depth 1 https://github.com/"+t.Repo+".git star && cd star && tar czf /tmp/source.tgz --exclude=.git . && git rev-parse HEAD", 4*time.Minute, 8000)
+	if err != nil {
+		return "", "", err
+	}
+	if exit != 0 {
+		return "", "", fmt.Errorf("downloading: %s", out)
+	}
+	t.Commit = lastLine(out)
+	// Copied before anything of the Star's has run, so it is the repo as it was. A big one can be fetched from GitHub at the same commit.
+	if err := a.copyOut(ctx, *t, "/tmp/source.tgz", "source.tgz"); err != nil {
+		log.Printf("the source of %s: %v", t.Repo, err)
+	}
+	done("", 0)
+
+	limited, cancel := context.WithTimeoutCause(ctx, maxTime-time.Since(t.Started), errTime)
+	defer cancel()
+	tooMany := false
+	answer, err := a.Model(limited, task(*t), func(say, command string, seconds int) string {
+		if t.Commands >= maxCommands {
+			tooMany = true
+			return "That was your last command. Answer now, with claim failed."
+		}
+		t.Commands++
+		if seconds <= 0 || seconds > 600 {
+			seconds = 120
+		}
+		if strings.TrimSpace(say) == "" {
+			say = "Getting it to run"
+		}
+		done := step(say, command)
+		out, exit, err := a.Sprites.Exec(limited, t.Bench, command, time.Duration(seconds)*time.Second, 8000)
+		if err != nil {
+			done(out+"\n"+err.Error(), 1)
+			return out + "\n[the Bench didn't finish this command: " + err.Error() + "]"
+		}
+		done(out, exit)
+		return fmt.Sprintf("%s\n[exit %d]", out, exit)
+	})
+	switch {
+	case errors.Is(context.Cause(limited), errTime):
+		return failed, "It wasn't running after 25 minutes.", nil
+	case tooMany:
+		return failed, "It wasn't running after 40 commands.", nil
+	case err != nil:
+		return "", "", err
+	}
+	t.Port, t.Review = answer.Port, clip(answer.Review, 1200)
+	if name := clip(answer.Name, 60); name != "" {
+		t.Name = name
+	}
+	for _, l := range answer.Lessons[:min(3, len(answer.Lessons))] {
+		t.Lessons = append(t.Lessons, Lesson{clip(l.Problem, 300), clip(l.Fix, 500)})
+	}
+	line = clip(answer.Line, 200)
+	switch answer.Claim {
+	case needsSecret, failed:
+		return answer.Claim, line, nil
+	case works:
+	default:
+		return "", "", fmt.Errorf("the model claimed %q", answer.Claim)
+	}
+
+	done = step("Opening the page, putting it to sleep, and opening it again", "")
+	why := "it gave no port"
+	if t.Port > 0 && t.Port < 65536 {
+		checking, cancel := context.WithTimeout(ctx, maxCheck)
+		defer cancel()
+		if why, err = a.check(checking, t); err != nil {
+			return "", "", err
+		}
+	}
+	if why != "" {
+		done("It doesn't count: "+why+".", 1)
+		t.Review = "" // it praises an app that nobody can open
+		return failed, "It looked ready, but " + why + ".", nil
+	}
+	done("It opened both times.", 0)
+	for _, script := range []string{"setup.sh", "start.sh"} {
+		if err := a.copyOut(ctx, *t, "/home/sprite/"+script, script); err != nil {
+			log.Printf("%s of %s: %v", script, t.Repo, err) // the app works all the same
+		}
+	}
+	return works, line, nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	return s[strings.LastIndexByte(s, '\n')+1:]
+}
+
+func task(t Tryout) string {
+	return fmt.Sprintf("Try this one: %s\nIt was starred on %s, %s.", t.Repo, t.Starred.In(home).Format("2 January 2006"), ago(t.Starred, t.Started))
+}
+
+func (a *App) savePicture(name string, data []byte) error {
+	dir := filepath.Join(a.Dir, "shots")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name), data, 0o600)
+}
+
+// kit is the folder with what is needed to build a Star again without the agent: the repo as it was, and the two scripts.
+func (a *App) kit(id int64) string { return filepath.Join(a.Dir, "kits", fmt.Sprint(id)) }
+
+func (a *App) copyOut(ctx context.Context, t Tryout, from, name string) error {
+	out, exit, err := a.Sprites.Exec(ctx, t.Bench, fmt.Sprintf(`[ "$(stat -c %%s %[1]s)" -le %[2]d ] && base64 -w0 %[1]s`, from, maxSource), time.Minute, 2*maxSource)
+	if err != nil {
+		return err
+	}
+	if exit != 0 {
+		return errors.New("missing, or too big to copy")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(a.kit(t.ID), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(a.kit(t.ID), name), data, 0o600)
+}
+
+// stayAwake keeps the control plane's Sprite from sleeping while nobody has its page open.
+func stayAwake(ctx context.Context) (release func()) {
+	if _, err := exec.LookPath("sprite-env"); err != nil {
+		return func() {} // not on a Sprite
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		for ctx.Err() == nil {
+			if err := exec.CommandContext(ctx, "sprite-env", "keep-awake", "--for", "10m").Run(); err != nil && ctx.Err() == nil {
+				log.Printf("staying awake: %v", err)
+			}
+			pause(ctx, 4*time.Minute)
+		}
+	}()
+	return cancel
+}
