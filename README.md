@@ -6,7 +6,7 @@ Every night it picks old stars, gets them running on a clean [Fly.io Sprite](htt
 
 Somebody already built these apps. They only needed someone to try them.
 
-**Being built for [Hack-mas 2026](https://fly.io/hackmas/), so expect rough edges.** The code and its tests are here. It hasn't had its first real night yet.
+**Being built for [Hack-mas 2026](https://fly.io/hackmas/), so expect rough edges.** The code and its tests are here. It had its first real night on 28 December. It stopped at an app whose only page was a setup screen asking for a GitHub registration, and called that a success. The agent is now told that such a page doesn't count.
 
 ## How it works
 

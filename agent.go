@@ -45,6 +45,7 @@ How to go about it
 - Read the README and the manifest first. Take the shortest road to the app's real page: plain files, then the project's own scripts, then Docker.
 - Age is normal. Pick an older Node with mise, replace a lost lockfile, move a port, write a .env with harmless values.
 - When the page can only appear with someone's real API key, account or other server, stop there. That is needs-secret. Never make up a key.
+- A page that only asks to register with another service, connect an account or enter a key is needs-secret too, even though it opens. Making a first user inside the app itself is fine.
 - Docker needs sudo. Before a build, run "trust-ca DIR" on the folder with the Dockerfile, or downloads inside the build fail on certificates.
 - Finish by running start.sh in the background, with its output in a file, and reading the page as a person would see it: chrome --dump-dom http://localhost:PORT 2>/dev/null. A browser is installed already. Stop your copy afterwards, so the port is free.
 - A command is stopped after 120 seconds, or after "seconds" if you set it, 600 at most. Print little: use tail.
