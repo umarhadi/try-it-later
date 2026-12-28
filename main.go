@@ -110,6 +110,12 @@ func serve(ctx context.Context, a *App) error {
 	}
 	srv := &http.Server{Addr: ":8080", Handler: site.handler(), ReadHeaderTimeout: 10 * time.Second}
 	context.AfterFunc(ctx, func() { srv.Close() })
+	go func() { // nothing can be tried from the dashboard until what a crash left behind is finished
+		if release, err := a.alone(); err == nil {
+			defer release()
+			a.tidy(ctx, false)
+		}
+	}()
 	log.Print("the dashboard is on http://localhost:8080")
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

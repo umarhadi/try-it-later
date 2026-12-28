@@ -21,6 +21,7 @@ type browser struct {
 	t      *testing.T
 	site   http.Handler
 	cookie string
+	was    string // the Owner's cookie, while looking as a Visitor
 	from   string // Sec-Fetch-Site
 }
 
@@ -97,13 +98,13 @@ func TestAVisitorOnlyLooks(t *testing.T) {
 	b := newBrowser(t, a)
 	for _, path := range []string{"/wall", "/wall?star=a/b", "/star?repo=a/b", "/tiles?find=a"} {
 		page := b.get(path)
-		for _, secret := range []string{f.URL, x.Bench, "cat README.md", "0123abcd", `action="/try"`, `action="/decide"`, nasty} {
+		for _, secret := range []string{f.URL, x.Bench, "cat README.md", commit, `action="/try"`, `action="/decide"`, nasty} {
 			if strings.Contains(page, secret) {
 				t.Errorf("%s shows a Visitor %q", path, secret)
 			}
 		}
 	}
-	for _, path := range []string{"/try", "/night", "/stop", "/decide", "/delete", "/publish", "/show", "/signout"} {
+	for _, path := range []string{"/try", "/night", "/stop", "/decide", "/delete", "/pack", "/build", "/publish", "/show", "/signout"} {
 		if w := b.send("POST", path, form(x, "repo", "c/d", "what", "keep", "yes", "1")); w.Code != 403 {
 			t.Errorf("POST %s answered %d", path, w.Code)
 		}

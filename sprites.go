@@ -26,7 +26,10 @@ type Sprites struct {
 
 func (s *Sprites) send(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var in io.Reader
-	if body != nil {
+	kind := "application/json"
+	if file, ok := body.([]byte); ok {
+		in, kind = bytes.NewReader(file), "application/octet-stream"
+	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
@@ -39,7 +42,7 @@ func (s *Sprites) send(ctx context.Context, method, path string, body any) (*htt
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	req.Header.Set("Sprites-Api-Version", "2026-12-01")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", kind)
 	res, err := s.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -80,6 +83,11 @@ func (s *Sprites) Exists(ctx context.Context, name string) error {
 // Stop ends everything on the Sprite, memory included. The next request to its address starts it from disk.
 func (s *Sprites) Stop(ctx context.Context, name string) error {
 	return s.call(ctx, "POST", "/sprites/"+name+"/stop", map[string]bool{"cold": true}, nil)
+}
+
+// Write puts a file on the Sprite, of 16 MiB at most. It belongs to root.
+func (s *Sprites) Write(ctx context.Context, name, path string, data []byte) error {
+	return s.call(ctx, "PUT", "/sprites/"+name+"/fs/write?path="+url.QueryEscape(path), data, nil)
 }
 
 // Destroy counts a Sprite that is already gone as destroyed.

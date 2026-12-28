@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -36,6 +37,7 @@ type App struct {
 	Stars    func(ctx context.Context, known map[string]Star) ([]Star, error)
 	Web      *http.Client // for visiting apps
 	Patience Patience
+	boxing   sync.Mutex // one upload at a time, so a second Keep doesn't repeat the first
 }
 
 var (
@@ -77,6 +79,7 @@ func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 			log.Printf("ending the Night: %v", err)
 		}
 	}()
+	a.saveKits(ctx)
 	if err := a.Refresh(ctx); err != nil {
 		log.Printf("reading the Stars: %v", err) // yesterday's list will do
 	}
@@ -157,6 +160,19 @@ func (a *App) tidy(ctx context.Context, night bool) {
 				log.Printf("tidying %s: %v", t.Repo, err)
 			}
 			continue
+		}
+		crashed := !t.Kit.Started.IsZero() && t.Kit.Ended.IsZero()
+		if crashed {
+			t.Kit.Ended, t.Kit.Say = time.Now(), "The control plane stopped in the middle of it."
+		}
+		if crashed || t.Kit.Bench != "" {
+			if t.Bench != "" && t.Bench == t.Kit.Bench { // the app had already moved in
+				t.Kit.Bench, t.Kit.Say = "", ""
+			}
+			a.discardBuild(ctx, &t)
+			if err := a.Store.SaveBuild(t); err != nil {
+				log.Printf("tidying %s: %v", t.Repo, err)
+			}
 		}
 		tossed := night && t.Decision == toss
 		if t.Bench != "" && (tossed || t.Outcome != works) { // a failed one still has a Bench if destroying it went wrong

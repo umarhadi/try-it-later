@@ -31,8 +31,8 @@
   <span class="pulse"></span>
   <p><b>{{.Repo}}</b> <span>{{.Say}}</span></p>
   <time>{{clock .For}}</time>
-  {{if $.Owner}}<a class="btn btn-secondary" href="/wall?star={{.Repo}}">Watch</a>
-  <form method="post" action="/stop"><input type="hidden" name="back" value="/wall"><button class="btn btn-secondary">Stop</button></form>{{end}}
+  {{if $.Owner}}<a class="btn btn-secondary" href="{{if .Build}}/morning?id={{.Build}}{{else}}/wall?star={{.Repo}}{{end}}">Watch</a>
+  {{if not .Build}}<form method="post" action="/stop"><input type="hidden" name="back" value="/wall"><button class="btn btn-secondary">Stop</button></form>{{end}}{{end}}
 </aside>{{end}}{{end}}
 
 {{define "badge"}}<span class="badge {{tone .Outcome}}">{{label .Outcome}}</span>{{end}}
@@ -82,7 +82,7 @@
   {{template "buttons" $}}
   {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{end}}</p>
   {{if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
-  {{if and $.Owner $.Live (eq $.Live.Repo .Repo)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
+  {{if and $.Owner $.Live (eq $.Live.Repo .Repo) (not $.Live.Build)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
 </div>{{end}}{{end}}
 
@@ -96,8 +96,12 @@
 
 {{/* ---------- deciding ---------- */}}
 
-{{define "buttons"}}{{with .T}}{{if and $.Owner (eq .Outcome "works") (not .Bench)}}<p class="faint">Its computer is gone, so it can't be opened any more.</p>{{end}}
+{{define "buttons"}}{{with .T}}{{if $.Packed}}<p class="faint">Its computer was destroyed. A Kit in Box can build it again, without the agent.</p>
+{{else if $.Back}}<p class="faint">Built again from Box in {{took .Kit.Took}}, without the agent.</p>
+{{else if and $.Owner (eq .Outcome "works") (not .Bench)}}<p class="faint">Its computer is gone, so it can't be opened any more.</p>{{end}}
+{{if and $.Owner $.Packed .Kit.Failed}}<p class="say" role="alert">It couldn't be built again. {{.Kit.Say}}</p>{{end}}
 <div class="buttons">
+  {{if and $.Owner $.Packed (not $.Live)}}<form method="post" action="/build"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-primary btn-lg">Build it again</button></form>{{end}}
   {{if $.Canopen}}<a class="btn btn-primary btn-lg" href="/app?id={{.ID}}">Open it</a>{{end}}
   {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}">Listen</button>{{end}}
   {{if and $.Owner $.Canopen}}
@@ -111,7 +115,10 @@
 {{if and $.Owner (not .Ended.IsZero)}}<div class="visitors">
   {{if or .Published (eq .Outcome "failed") (eq .Outcome "needs-secret") .Decision}}{{if ne .Outcome "broke-us"}}<form method="post" action="/publish"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .Published}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .Published}}Take it out of the Replay{{else}}Put it in the Replay{{end}}</button></form>{{end}}{{end}}
   {{if and $.Canopen (eq .Decision "keep")}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Stop visitors opening it{{else}}Let visitors open it{{end}}</button></form>{{end}}
-</div>{{end}}{{end}}{{end}}
+</div>
+{{if and $.Canopen (eq .Decision "keep")}}{{if .Kit.Saved.IsZero}}<p class="faint">Its Kit is on its way to Box. If that fails, the next Night tries again.</p>
+{{else}}<details class="session"><summary>Pack it away in Box</summary><p>This destroys its computer. Anything you saved inside the app is lost. The app itself can be built again from its Kit.</p>
+  <form method="post" action="/pack"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Pack it away</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
 
 {{/* ---------- the Morning page ---------- */}}
 
@@ -121,7 +128,7 @@
 {{with .T}}<article>
   <a class="window" {{if $.Canopen}}href="/app?id={{.ID}}"{{end}}><img src="/shots/{{.Shot}}" alt="What {{.Name}} looks like"></a>
   <div class="words">
-    {{if .Decision}}<p class="done">{{if eq .Decision "keep"}}Kept.{{else}}Tossed. It is gone after the next Night.{{end}} That's all for today.</p>{{end}}
+    {{if .Decision}}<p class="done">{{if $.Packed}}Packed away.{{else if eq .Decision "keep"}}Kept.{{else}}Tossed. It is gone after the next Night.{{end}} That's all for today.</p>{{end}}
     <h1>{{.Name}}</h1>
     <p class="wait">Waited {{many .Waited "day"}}. Took {{took (.Ended.Sub .Started)}}.</p>
     <p class="review">{{.Review}}</p>
@@ -144,7 +151,7 @@
   <a class="btn btn-secondary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">New tab</a>{{end}}
 </header>
 {{if $.Canopen}}<div id="app" hx-get="/app/frame?id={{.ID}}" hx-trigger="load"><p class="wake" role="status"><span class="pulse"></span> Waking {{.Name}}. It was asleep, so this can take 20 seconds.</p></div>
-{{else}}<p class="wake">Its computer is gone, so it can't be opened any more.</p>{{end}}{{end}}
+{{else}}<p class="wake">{{if $.Packed}}It is packed away in Box. Go back to build it again.{{else}}Its computer is gone, so it can't be opened any more.{{end}}</p>{{end}}{{end}}
 </body></html>{{end}}
 
 {{/* The sandbox leaves out top navigation, so a stranger's app can't move the dashboard to another page. */}}

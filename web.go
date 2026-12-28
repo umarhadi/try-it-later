@@ -82,7 +82,7 @@ func (s *Site) handler() http.Handler {
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
 		"/try":     s.try, "/night": s.night, "/stop": s.stop,
-		"/decide": s.decide, "/delete": s.delete, "/publish": s.publish, "/show": s.onShow,
+		"/decide": s.decide, "/delete": s.delete, "/pack": s.pack, "/build": s.build, "/publish": s.publish, "/show": s.onShow,
 	} {
 		mux.HandleFunc("POST "+path, s.owner(h))
 	}
@@ -137,6 +137,8 @@ type View struct {
 	T       *Tryout
 	Steps   []Step
 	Canopen bool // the app is there, and this person may open it
+	Packed  bool // it lives on in Box only
+	Back    bool // it was built again from there
 	Others  []Tryout
 	Earlier []Tryout
 	Frame   string
@@ -147,6 +149,7 @@ type Live struct {
 	Repo, Say string
 	For       time.Duration
 	Night     bool
+	Build     int64 // the Tryout whose app is being built again
 }
 
 type Year struct {
@@ -186,6 +189,11 @@ func (s *Site) oops(w http.ResponseWriter, err error) {
 }
 
 func (s *Site) nowRunning() (*Live, error) {
+	if t, building, err := s.Store.Building(); err != nil {
+		return nil, err
+	} else if building {
+		return &Live{Repo: t.Repo, For: time.Since(t.Kit.Started), Say: t.Kit.Say, Build: t.ID}, nil
+	}
 	t, running, err := s.Store.Running()
 	if err != nil || !running {
 		return nil, err
@@ -213,7 +221,10 @@ func forVisitor(t *Tryout) {
 	if !t.OnShow {
 		t.URL, t.Bench = "", ""
 	}
-	t.Lessons = nil
+	t.Lessons, t.Kit.Bench = nil, ""
+	if t.Kit.Failed() {
+		t.Kit.Say = "It didn't work."
+	}
 }
 
 func (s *Site) wall(w http.ResponseWriter, r *http.Request) {
@@ -311,9 +322,11 @@ func (s *Site) fillStar(r *http.Request, v *View, repo string) error {
 func (s *Site) fill(r *http.Request, v *View, t *Tryout) error {
 	v.T = t
 	if !s.door.isOwner(r) {
+		v.Packed, v.Back = t.Packed(), t.Bench != "" && t.Kit.Worked()
 		forVisitor(t)
 	} else {
 		s.stillThere(r.Context(), t)
+		v.Packed, v.Back = t.Packed(), t.Bench != "" && t.Kit.Worked()
 		steps, err := s.Store.Steps(t.ID)
 		if err != nil {
 			return err
@@ -321,7 +334,7 @@ func (s *Site) fill(r *http.Request, v *View, t *Tryout) error {
 		v.Steps = steps
 	}
 	v.Canopen = t.Outcome == works && t.Bench != ""
-	v.CanTry = !t.Ended.IsZero() && t.Bench == ""
+	v.CanTry = !t.Ended.IsZero() && t.Bench == "" && !v.Packed
 	return nil
 }
 
@@ -517,6 +530,8 @@ func (s *Site) begin(w http.ResponseWriter, r *http.Request, to string, do func(
 			http.Redirect(w, r, "/wall?say=busy", http.StatusSeeOther)
 		case errors.Is(err, errNotStar):
 			http.Error(w, "That isn't one of your public Stars.", http.StatusBadRequest)
+		case errors.Is(err, errNotPacked), errors.Is(err, errNoTryout):
+			http.Error(w, "That one isn't packed away.", http.StatusConflict)
 		case err != nil:
 			s.oops(w, err)
 		default:
@@ -562,18 +577,62 @@ func (s *Site) change(w http.ResponseWriter, r *http.Request, may func(Tryout) b
 		http.Error(w, "That can't be done with this one.", http.StatusConflict)
 		return
 	}
-	if err := do(t); err != nil {
+	switch err := do(t); {
+	case errors.Is(err, errNoKit):
+		log.Printf("dashboard: %v", err)
+		http.Error(w, "Its Kit in Box isn't complete, so nothing was destroyed. It is being saved again.", http.StatusConflict)
+	case err != nil:
 		s.oops(w, err)
-		return
+	default:
+		back(w, r)
 	}
-	back(w, r)
 }
 
 func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
 	what := r.PostFormValue("what")
 	s.change(w, r, func(t Tryout) bool {
 		return t.Outcome == works && t.Bench != "" && (what == keep || what == toss || what == "")
-	}, func(t Tryout) error { return s.Store.Decide(t.ID, what, time.Now()) })
+	}, func(t Tryout) error {
+		err := s.Store.Decide(t.ID, what, time.Now())
+		if err == nil && what == keep {
+			go s.sendKits() // the Owner doesn't wait for Box
+		}
+		return err
+	})
+}
+
+func (s *Site) sendKits() {
+	defer stayAwake(s.life)()
+	s.saveKits(s.life)
+}
+
+// pack destroys a kept Star's Bench. It reads the whole Kit back from Box first, because that is all that is left afterwards.
+func (s *Site) pack(w http.ResponseWriter, r *http.Request) {
+	may := func(t Tryout) bool { return t.Decision == keep && t.Bench != "" && !t.Kit.Saved.IsZero() }
+	s.change(w, r, may, func(t Tryout) error {
+		if _, _, err := loadKit(r.Context(), t); errors.Is(err, errNoKit) {
+			if lost := s.Store.KitLost(t.ID); lost != nil {
+				return lost
+			}
+			go s.sendKits()
+			return err
+		} else if err != nil {
+			return err
+		}
+		if now, err := s.Store.Tryout(t.ID); err != nil || !may(now) { // the Owner may have pressed Undo meanwhile
+			return err
+		}
+		if err := s.Sprites.Destroy(r.Context(), t.Bench); err != nil {
+			return err
+		}
+		return s.Store.Gone(t.ID)
+	})
+}
+
+// build opens a packed Star, by making its app again.
+func (s *Site) build(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	s.begin(w, r, "/morning?id="+strconv.FormatInt(id, 10), func(ctx context.Context, ready func()) error { return s.App.Build(ctx, id, ready) })
 }
 
 // delete doesn't wait for the next Night. It only works on something tossed.

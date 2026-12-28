@@ -38,6 +38,7 @@ type Tryout struct {
 	Decided                     time.Time
 	Published, OnShow           bool // what the Owner lets a Visitor see
 	Lessons                     []Lesson
+	Kit                         Kit
 }
 
 // Waited is how many days the Star waited for this.
@@ -73,7 +74,8 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
   outcome TEXT DEFAULT '', name TEXT DEFAULT '', line TEXT DEFAULT '', review TEXT DEFAULT '', commit_id TEXT DEFAULT '', port INTEGER DEFAULT 0, commands INTEGER DEFAULT 0,
   bench TEXT DEFAULT '', url TEXT DEFAULT '', shot TEXT DEFAULT '', accent TEXT DEFAULT '', decision TEXT DEFAULT '', decided INTEGER DEFAULT 0,
   published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));`
+CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
+CREATE TABLE IF NOT EXISTS kits(kit_of INTEGER PRIMARY KEY, saved INTEGER, build_started INTEGER DEFAULT 0, build_ended INTEGER DEFAULT 0, build_bench TEXT DEFAULT '', build_say TEXT DEFAULT '');`
 
 // openStore opens the one file that the dashboard and a Night share, each from its own process.
 func openStore(path string) (*Store, error) {
@@ -164,13 +166,14 @@ func (s *Store) Pickable() ([]Star, error) {
 	return slices.DeleteFunc(stars, func(x Star) bool { return x.RunsWith == "" || x.Dull() || done[x.Repo] }), nil
 }
 
-const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons`
+const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons,
+  COALESCE(saved, 0), COALESCE(build_started, 0), COALESCE(build_ended, 0), COALESCE(build_bench, ''), COALESCE(build_say, '')`
 
 // Tryouts returns the newest first.
 func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
 
 func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
-	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts `+where, args...)
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN kits ON kit_of = id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,13 +181,15 @@ func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
 	var all []Tryout
 	for rows.Next() {
 		var t Tryout
-		var starred, started, ended, decided int64
+		var starred, started, ended, decided, saved, buildStarted, buildEnded int64
 		var lessons string
 		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
-			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons); err != nil {
+			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons,
+			&saved, &buildStarted, &buildEnded, &t.Kit.Bench, &t.Kit.Say); err != nil {
 			return nil, err
 		}
 		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
+		t.Kit.Saved, t.Kit.Started, t.Kit.Ended = at(saved), at(buildStarted), at(buildEnded)
 		if err := json.Unmarshal([]byte(lessons), &t.Lessons); err != nil {
 			return nil, err
 		}
@@ -213,6 +218,30 @@ func (s *Store) Running() (Tryout, bool, error) {
 		return Tryout{}, false, err
 	}
 	return all[0], true, nil
+}
+
+// Building returns the Tryout whose app is being built again from its Kit, if there is one.
+func (s *Store) Building() (Tryout, bool, error) {
+	all, err := s.tryouts(`WHERE build_started > 0 AND build_ended = 0 LIMIT 1`)
+	if err != nil || len(all) == 0 {
+		return Tryout{}, false, err
+	}
+	return all[0], true, nil
+}
+
+// KitSaved records that all of a Tryout's Kit is in Box.
+func (s *Store) KitSaved(id int64, when time.Time) error {
+	return s.exec(`INSERT INTO kits(kit_of, saved) VALUES(?,?) ON CONFLICT DO UPDATE SET saved=excluded.saved`, id, ms(when))
+}
+
+// KitLost records that the Kit in Box isn't whole, so it is saved again.
+func (s *Store) KitLost(id int64) error {
+	return s.exec(`UPDATE kits SET saved=NULL WHERE kit_of=?`, id)
+}
+
+// SaveBuild stores how building it again from the Kit is going.
+func (s *Store) SaveBuild(t Tryout) error {
+	return s.exec(`UPDATE kits SET build_started=?, build_ended=?, build_bench=?, build_say=? WHERE kit_of=?`, ms(t.Kit.Started), ms(t.Kit.Ended), t.Kit.Bench, t.Kit.Say, t.ID)
 }
 
 func (s *Store) StartTryout(t *Tryout) error {

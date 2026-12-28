@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,6 +30,8 @@ type fly struct {
 	status  int                        // what the app's address answers
 	slept   bool
 	broken  string // a path ending that answers 500
+	files   map[string][]byte
+	setup   int // how setup.sh ends when a Kit is built
 }
 
 func picture(colours ...color.Color) []byte {
@@ -43,10 +46,12 @@ func picture(colours ...color.Color) []byte {
 	return b.Bytes()
 }
 
+const commit = "0123456789abcdef0123456789abcdef01234567"
+
 var goodPage = Page{Text: "Hello", HTML: "<h1>Hello</h1>", PNG: picture(color.White, color.RGBA{200, 40, 40, 255})}
 
 func newFly(t *testing.T) *fly {
-	f := &fly{benches: map[string]bool{}, status: 200, page: func(bool) Page { return goodPage }}
+	f := &fly{benches: map[string]bool{}, files: map[string][]byte{}, status: 200, page: func(bool) Page { return goodPage }}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(f.status) })
 	mux.HandleFunc("POST /v1/sprites/{base}/fork", func(w http.ResponseWriter, r *http.Request) {
@@ -75,10 +80,14 @@ func newFly(t *testing.T) *fly {
 		fmt.Fprint(w, "{}")
 	}))
 	mux.HandleFunc("DELETE /v1/sprites/{name}", bench(func(w http.ResponseWriter, r *http.Request) { delete(f.benches, r.PathValue("name")) }))
+	mux.HandleFunc("PUT /v1/sprites/{name}/fs/write", bench(func(w http.ResponseWriter, r *http.Request) {
+		f.files[r.URL.Query().Get("path")], _ = io.ReadAll(r.Body)
+		fmt.Fprint(w, "{}")
+	}))
 	mux.HandleFunc("POST /v1/sprites/{name}/exec", bench(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Argv []string }
 		json.NewDecoder(r.Body).Decode(&in)
-		command, out := in.Argv[2], "done\n"
+		command, out, exit := in.Argv[2], "done\n", 0
 		switch {
 		case strings.Contains(command, "look.mjs"):
 			b, _ := json.Marshal(f.page(f.slept))
@@ -86,9 +95,11 @@ func newFly(t *testing.T) *fly {
 		case strings.Contains(command, "base64 -w0"):
 			out = base64.StdEncoding.EncodeToString([]byte("a file"))
 		case strings.Contains(command, "git clone"):
-			out = "0123abcd\n"
+			out = commit + "\n"
+		case command == "bash /home/sprite/setup.sh" && f.setup != 0:
+			out, exit = "a package is gone\n", f.setup
 		}
-		fmt.Fprintf(w, "{\"type\":\"stdout\",\"data\":%q}\n{\"type\":\"exec\",\"exit_status\":0}\n", base64.StdEncoding.EncodeToString([]byte(out)))
+		fmt.Fprintf(w, "{\"type\":\"stdout\",\"data\":%q}\n{\"type\":\"exec\",\"exit_status\":%d}\n", base64.StdEncoding.EncodeToString([]byte(out)), exit)
 	}))
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -152,7 +163,7 @@ func TestAStarThatWorks(t *testing.T) {
 	f := newFly(t)
 	a := newApp(t, f, says(claimsWorks), star("ncase/door"))
 	got := try(t, a, "ncase/door")
-	if got.Outcome != works || got.URL != f.URL || got.Shot == "" || got.Review != "Keep it." || got.Commit != "0123abcd" || got.Accent == "" {
+	if got.Outcome != works || got.URL != f.URL || got.Shot == "" || got.Review != "Keep it." || got.Commit != commit || got.Accent == "" {
 		t.Fatalf("got %+v", got)
 	}
 	if asleep, there := f.benches[got.Bench]; !there || !asleep {

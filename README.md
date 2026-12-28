@@ -24,11 +24,13 @@ Two kinds of Sprite, and only one of them is trusted.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. If not, that Sprite is destroyed and the next star gets its turn, up to five.
 
+6. **If I keep it, it is packed into Box** as a Kit: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. Its Sprite can then be destroyed. One click builds it again on a new Sprite, by code alone, and checks it as strictly as the first time.
+
 Every failure is counted on the dashboard too.
 
 ## Run your own
 
-You need Go, flyctl, a Sprites 2 organization, and two Sprites: `try-it-later`, with Claude Code signed in and allowed to use your GitHub connector, and `bench-base`, a clean one with Docker, Node and a headless browser, saved as checkpoint `v1`.
+You need Go, flyctl, a Sprites 2 organization, and two Sprites: `try-it-later`, with Claude Code signed in and allowed to use your GitHub and Box connectors, and `bench-base`, a clean one with Docker, Node and a headless browser, saved as checkpoint `v1`.
 
 ```bash
 ./deploy.sh YOUR_ORG          # build, copy, make the token, set the timer
