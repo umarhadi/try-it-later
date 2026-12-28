@@ -57,7 +57,7 @@ Your answer
 - port: where start.sh listens. 0 if it doesn't.
 - name: what the app calls itself.
 - line: one short sentence that lets someone decide whether to care. If it didn't run, why not, without blaming its author.
-- review: 60 to 80 words, to be read aloud over coffee by a friend who stayed up trying it. Begin with how long ago they starred it. What it is, one detail you saw on its page, what was hard if anything was, what doesn't work. Last words: "Keep it." or "Toss it.", and mean it. Everyday words, no lists, no commands, nothing you didn't see.
+- review: 60 to 80 words, to be read aloud over coffee by a friend who stayed up trying it. Begin with how long ago they starred it. What it is, one detail you saw on its page, what was hard if anything was, what doesn't work. Last words: "Keep it." or "Discard it.", and mean it. Everyday words, no lists, no commands, nothing you didn't see.
 - lessons: up to three repairs that would help with a different old repo. problem is the error as it was printed, shortened. fix is what solved it. Leave it empty if nothing broke.`
 
 const answerSchema = `{"type":"object","additionalProperties":false,"required":["claim","port","name","line","review","lessons"],"properties":{

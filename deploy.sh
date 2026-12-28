@@ -2,7 +2,7 @@
 # Puts Try It Later on its Sprite. Usage: ./deploy.sh ORG [SPRITE]
 #
 # Needs Go, flyctl 0.5.34 or later signed in as an organization admin, and a Sprite where Claude Code is signed in
-# and which the GitHub connector allows, and the Box one if you want to pack apps away. Run it again to update: the data, the token and the timer stay.
+# and which the GitHub connector allows, and the Box one if you want backups. Run it again to update: the data, the token and the timer stay.
 set -eu
 org=${1:?usage: ./deploy.sh ORG [SPRITE]}
 sprite=${2:-try-it-later}

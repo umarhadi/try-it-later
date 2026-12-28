@@ -45,7 +45,7 @@ func newSite(life context.Context, a *App) (*Site, error) {
 		"date":  func(t time.Time) string { return t.In(home).Format("2 January 2006") },
 		"clock": func(d time.Duration) string { return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60) },
 		"label": func(outcome string) string {
-			return cmp.Or(map[string]string{works: "Works", needsSecret: "Needs a key", failed: "Didn't run", brokeUs: "Our fault", stopped: "Stopped"}[outcome], "Running")
+			return cmp.Or(map[string]string{works: "Works", needsSecret: "Needs an account or key", failed: "Didn't run", brokeUs: "Internal error", stopped: "Stopped"}[outcome], "Running")
 		},
 		"tone": func(outcome string) string {
 			return map[string]string{works: "green", needsSecret: "amber", failed: "red"}[outcome]
@@ -65,8 +65,8 @@ func (s *Site) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(files)))
 	mux.HandleFunc("GET /{$}", s.front)
-	mux.HandleFunc("GET /wall", s.wall)
-	mux.HandleFunc("GET /tiles", s.wall)
+	mux.HandleFunc("GET /repos", s.repos)
+	mux.HandleFunc("GET /tiles", s.repos)
 	mux.HandleFunc("GET /star", s.star)
 	mux.HandleFunc("GET /live", s.live)
 	mux.HandleFunc("GET /shots/{file}", s.shot)
@@ -77,12 +77,12 @@ func (s *Site) handler() http.Handler {
 	mux.Handle("GET /replay/", http.StripPrefix("/replay/", http.FileServerFS(must(fs.Sub(static, "static/replay")))))
 	mux.HandleFunc("GET /signin", func(w http.ResponseWriter, r *http.Request) { s.show(w, r, "signin", &View{}) })
 	mux.HandleFunc("POST /signin", s.signIn)
-	mux.HandleFunc("GET /morning", s.owner(s.morning))
+	mux.HandleFunc("GET /today", s.owner(s.today))
 	mux.HandleFunc("GET /steps", s.owner(s.steps))
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
 		"/try":     s.try, "/night": s.night, "/stop": s.stop,
-		"/decide": s.decide, "/delete": s.delete, "/pack": s.pack, "/build": s.build, "/publish": s.publish, "/show": s.onShow,
+		"/decide": s.decide, "/delete": s.delete, "/archive": s.archive, "/restore": s.restore, "/publish": s.publish, "/show": s.onShow,
 	} {
 		mux.HandleFunc("POST "+path, s.owner(h))
 	}
@@ -116,40 +116,40 @@ func (s *Site) owner(h http.HandlerFunc) http.HandlerFunc {
 		case r.Method == http.MethodGet:
 			http.Redirect(w, r, "/signin", http.StatusSeeOther)
 		default:
-			http.Error(w, "Only the Owner can do that.", http.StatusForbidden)
+			http.Error(w, "Only the owner can do that. Sign in first.", http.StatusForbidden)
 		}
 	}
 }
 
 // View is everything a page can show. What a Visitor may not see is left out here, not hidden in the page.
 type View struct {
-	Page    string
-	Owner   bool
-	Say     string // a message about what was just asked
-	Live    *Live
-	Ledger  Ledger
-	Stars   int // Eligible or tried
-	Shelf   bool
-	Find    string
-	Years   []Year
-	Alive   []Tile // the ones that work, newest first
-	Star    *Star
-	T       *Tryout
-	Steps   []Step
-	Canopen bool // the app is there, and this person may open it
-	Packed  bool // it lives on in Box only
-	Back    bool // it was built again from there
-	Others  []Tryout
-	Earlier []Tryout
-	Frame   string
-	CanTry  bool
+	Page     string
+	Owner    bool
+	Say      string // a message about what was just asked
+	Live     *Live
+	Ledger   Ledger
+	Stars    int // Eligible or tried
+	Kept     bool
+	Find     string
+	Years    []Year
+	Alive    []Tile // the ones that work, newest first
+	Star     *Star
+	T        *Tryout
+	Steps    []Step
+	Canopen  bool // the app is there, and this person may open it
+	Archived bool // it lives on in Box only
+	Restored bool // it was restored from there
+	Others   []Tryout
+	Earlier  []Tryout
+	Frame    string
+	CanTry   bool
 }
 
 type Live struct {
 	Repo, Say string
 	For       time.Duration
 	Night     bool
-	Build     int64 // the Tryout whose app is being built again
+	Restore   int64 // the Tryout whose app is being restored
 }
 
 type Year struct {
@@ -166,7 +166,7 @@ type Tile struct {
 func (s *Site) show(w http.ResponseWriter, r *http.Request, name string, v *View) {
 	v.Page, v.Owner = name, s.door.isOwner(r)
 	if v.Say == "" {
-		v.Say = map[string]string{"busy": "Something is already being tried. One at a time.", "started": "It has started.", "gone": "That app isn't on a computer any more."}[r.URL.Query().Get("say")]
+		v.Say = map[string]string{"busy": "Another repo is already running. One at a time.", "started": "It has started.", "gone": "That app has been deleted."}[r.URL.Query().Get("say")]
 	}
 	live, err := s.nowRunning()
 	if err != nil {
@@ -189,10 +189,10 @@ func (s *Site) oops(w http.ResponseWriter, err error) {
 }
 
 func (s *Site) nowRunning() (*Live, error) {
-	if t, building, err := s.Store.Building(); err != nil {
+	if t, restoring, err := s.Store.Restoring(); err != nil {
 		return nil, err
-	} else if building {
-		return &Live{Repo: t.Repo, For: time.Since(t.Kit.Started), Say: t.Kit.Say, Build: t.ID}, nil
+	} else if restoring {
+		return &Live{Repo: t.Repo, For: time.Since(t.Backup.Started), Say: t.Backup.Say, Restore: t.ID}, nil
 	}
 	t, running, err := s.Store.Running()
 	if err != nil || !running {
@@ -207,9 +207,9 @@ func (s *Site) nowRunning() (*Live, error) {
 }
 
 func (s *Site) front(w http.ResponseWriter, r *http.Request) {
-	to := "/wall"
+	to := "/repos"
 	if s.door.isOwner(r) {
-		to = "/morning"
+		to = "/today"
 	} else if all, err := s.Store.Replayable(); err == nil && len(all) > 0 {
 		to = "/replay/"
 	}
@@ -221,13 +221,13 @@ func forVisitor(t *Tryout) {
 	if !t.OnShow {
 		t.URL, t.Bench = "", ""
 	}
-	t.Lessons, t.Kit.Bench = nil, ""
-	if t.Kit.Failed() {
-		t.Kit.Say = "It didn't work."
+	t.Lessons, t.Backup.Bench = nil, ""
+	if t.Backup.Failed() {
+		t.Backup.Say = "It didn't work."
 	}
 }
 
-func (s *Site) wall(w http.ResponseWriter, r *http.Request) {
+func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 	stars, err := s.Store.Stars()
 	if err != nil {
 		s.oops(w, err)
@@ -253,11 +253,11 @@ func (s *Site) wall(w http.ResponseWriter, r *http.Request) {
 			latest[t.Repo] = t
 		}
 	}
-	v := &View{Ledger: ledger, Shelf: r.FormValue("shelf") != "", Find: clip(r.FormValue("find"), 80)}
+	v := &View{Ledger: ledger, Kept: r.FormValue("kept") != "", Find: clip(r.FormValue("find"), 80)}
 	find := strings.ToLower(v.Find)
-	if !v.Shelf && find == "" {
+	if !v.Kept && find == "" {
 		for _, t := range all {
-			if last := latest[t.Repo]; t.Outcome == works && last.ID == t.ID && t.Decision != toss && len(v.Alive) < 8 {
+			if last := latest[t.Repo]; t.Outcome == works && last.ID == t.ID && t.Decision != discard && len(v.Alive) < 8 {
 				v.Alive = append(v.Alive, Tile{Star: Star{Repo: t.Repo}, T: last})
 			}
 		}
@@ -268,7 +268,7 @@ func (s *Site) wall(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		v.Stars++
-		if v.Shelf && (t == nil || t.Decision != keep) {
+		if v.Kept && (t == nil || t.Decision != keep) {
 			continue
 		}
 		if find != "" {
@@ -322,11 +322,11 @@ func (s *Site) fillStar(r *http.Request, v *View, repo string) error {
 func (s *Site) fill(r *http.Request, v *View, t *Tryout) error {
 	v.T = t
 	if !s.door.isOwner(r) {
-		v.Packed, v.Back = t.Packed(), t.Bench != "" && t.Kit.Worked()
+		v.Archived, v.Restored = t.Archived(), t.Bench != "" && t.Backup.Worked()
 		forVisitor(t)
 	} else {
 		s.stillThere(r.Context(), t)
-		v.Packed, v.Back = t.Packed(), t.Bench != "" && t.Kit.Worked()
+		v.Archived, v.Restored = t.Archived(), t.Bench != "" && t.Backup.Worked()
 		steps, err := s.Store.Steps(t.ID)
 		if err != nil {
 			return err
@@ -334,7 +334,7 @@ func (s *Site) fill(r *http.Request, v *View, t *Tryout) error {
 		v.Steps = steps
 	}
 	v.Canopen = t.Outcome == works && t.Bench != ""
-	v.CanTry = !t.Ended.IsZero() && t.Bench == "" && !v.Packed
+	v.CanTry = !t.Ended.IsZero() && t.Bench == "" && !v.Archived
 	return nil
 }
 
@@ -396,11 +396,11 @@ func (s *Site) signIn(w http.ResponseWriter, r *http.Request) {
 		s.show(w, r, "signin", &View{Say: err.Error()})
 		return
 	}
-	http.Redirect(w, r, "/morning", http.StatusSeeOther)
+	http.Redirect(w, r, "/today", http.StatusSeeOther)
 }
 
-// morning shows one Tryout: the oldest that works and hasn't been decided, or else the newest.
-func (s *Site) morning(w http.ResponseWriter, r *http.Request) {
+// today shows one Tryout: the oldest that works and hasn't been decided, or else the newest.
+func (s *Site) today(w http.ResponseWriter, r *http.Request) {
 	all, err := s.Store.Tryouts()
 	if err != nil {
 		s.oops(w, err)
@@ -436,7 +436,7 @@ func (s *Site) morning(w http.ResponseWriter, r *http.Request) {
 			v.Others = append(v.Others, t)
 		}
 	}
-	s.show(w, r, "morning", v)
+	s.show(w, r, "today", v)
 }
 
 func (s *Site) steps(w http.ResponseWriter, r *http.Request) {
@@ -527,11 +527,11 @@ func (s *Site) begin(w http.ResponseWriter, r *http.Request, to string, do func(
 	case err := <-over:
 		switch {
 		case errors.Is(err, errBusy):
-			http.Redirect(w, r, "/wall?say=busy", http.StatusSeeOther)
+			http.Redirect(w, r, "/repos?say=busy", http.StatusSeeOther)
 		case errors.Is(err, errNotStar):
-			http.Error(w, "That isn't one of your public Stars.", http.StatusBadRequest)
-		case errors.Is(err, errNotPacked), errors.Is(err, errNoTryout):
-			http.Error(w, "That one isn't packed away.", http.StatusConflict)
+			http.Error(w, "That isn't one of the public repos you starred.", http.StatusBadRequest)
+		case errors.Is(err, errNotArchived), errors.Is(err, errNoTryout):
+			http.Error(w, "That one isn't archived.", http.StatusConflict)
 		case err != nil:
 			s.oops(w, err)
 		default:
@@ -542,14 +542,14 @@ func (s *Site) begin(w http.ResponseWriter, r *http.Request, to string, do func(
 
 func (s *Site) try(w http.ResponseWriter, r *http.Request) {
 	repo := r.PostFormValue("repo")
-	s.begin(w, r, "/wall?say=started&star="+url.QueryEscape(repo), func(ctx context.Context, ready func()) error {
+	s.begin(w, r, "/repos?say=started&star="+url.QueryEscape(repo), func(ctx context.Context, ready func()) error {
 		_, err := s.App.Try(ctx, repo, ready)
 		return err
 	})
 }
 
 func (s *Site) night(w http.ResponseWriter, r *http.Request) {
-	s.begin(w, r, "/wall?say=started", func(ctx context.Context, ready func()) error {
+	s.begin(w, r, "/repos?say=started", func(ctx context.Context, ready func()) error {
 		return s.App.Night(ctx, true, ready)
 	})
 }
@@ -578,9 +578,9 @@ func (s *Site) change(w http.ResponseWriter, r *http.Request, may func(Tryout) b
 		return
 	}
 	switch err := do(t); {
-	case errors.Is(err, errNoKit):
+	case errors.Is(err, errNoBackup):
 		log.Printf("dashboard: %v", err)
-		http.Error(w, "Its Kit in Box isn't complete, so nothing was destroyed. It is being saved again.", http.StatusConflict)
+		http.Error(w, "Its backup in Box isn't complete, so nothing was deleted. The backup is being saved again.", http.StatusConflict)
 	case err != nil:
 		s.oops(w, err)
 	default:
@@ -591,30 +591,30 @@ func (s *Site) change(w http.ResponseWriter, r *http.Request, may func(Tryout) b
 func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
 	what := r.PostFormValue("what")
 	s.change(w, r, func(t Tryout) bool {
-		return t.Outcome == works && t.Bench != "" && (what == keep || what == toss || what == "")
+		return t.Outcome == works && t.Bench != "" && (what == keep || what == discard || what == "")
 	}, func(t Tryout) error {
 		err := s.Store.Decide(t.ID, what, time.Now())
 		if err == nil && what == keep {
-			go s.sendKits() // the Owner doesn't wait for Box
+			go s.sendBackups() // the Owner doesn't wait for Box
 		}
 		return err
 	})
 }
 
-func (s *Site) sendKits() {
+func (s *Site) sendBackups() {
 	defer stayAwake(s.life)()
-	s.saveKits(s.life)
+	s.saveBackups(s.life)
 }
 
-// pack destroys a kept Star's Bench. It reads the whole Kit back from Box first, because that is all that is left afterwards.
-func (s *Site) pack(w http.ResponseWriter, r *http.Request) {
-	may := func(t Tryout) bool { return t.Decision == keep && t.Bench != "" && !t.Kit.Saved.IsZero() }
+// archive destroys a kept Star's Bench. It reads the whole backup back from Box first, because that is all that is left afterwards.
+func (s *Site) archive(w http.ResponseWriter, r *http.Request) {
+	may := func(t Tryout) bool { return t.Decision == keep && t.Bench != "" && !t.Backup.Saved.IsZero() }
 	s.change(w, r, may, func(t Tryout) error {
-		if _, _, err := loadKit(r.Context(), t); errors.Is(err, errNoKit) {
-			if lost := s.Store.KitLost(t.ID); lost != nil {
+		if _, _, err := loadBackup(r.Context(), t); errors.Is(err, errNoBackup) {
+			if lost := s.Store.BackupLost(t.ID); lost != nil {
 				return lost
 			}
-			go s.sendKits()
+			go s.sendBackups()
 			return err
 		} else if err != nil {
 			return err
@@ -629,15 +629,15 @@ func (s *Site) pack(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// build opens a packed Star, by making its app again.
-func (s *Site) build(w http.ResponseWriter, r *http.Request) {
+// restore brings an archived app back from its backup.
+func (s *Site) restore(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
-	s.begin(w, r, "/morning?id="+strconv.FormatInt(id, 10), func(ctx context.Context, ready func()) error { return s.App.Build(ctx, id, ready) })
+	s.begin(w, r, "/today?id="+strconv.FormatInt(id, 10), func(ctx context.Context, ready func()) error { return s.App.Restore(ctx, id, ready) })
 }
 
-// delete doesn't wait for the next Night. It only works on something tossed.
+// delete doesn't wait for the next Night. It only works on something discarded.
 func (s *Site) delete(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, func(t Tryout) bool { return t.Decision == toss && t.Bench != "" }, func(t Tryout) error {
+	s.change(w, r, func(t Tryout) bool { return t.Decision == discard && t.Bench != "" }, func(t Tryout) error {
 		if err := s.Sprites.Destroy(r.Context(), t.Bench); err != nil {
 			return err
 		}

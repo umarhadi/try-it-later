@@ -20,28 +20,30 @@ import (
 	"time"
 )
 
-// Kit is what Box and we know about building a Star again without the agent.
-type Kit struct {
+// Backup is what Box and we know about restoring an app without the agent.
+type Backup struct {
 	Saved          time.Time // zero until all of it is in Box
-	Started, Ended time.Time // the last time it was built again
+	Started, Ended time.Time // the last time it was restored
 	Bench          string    // where that happens, until the app moves in or the Bench is destroyed
 	Say            string    // what it is doing, and after a failure, why. Empty if it worked
 }
 
-func (k Kit) Took() time.Duration { return k.Ended.Sub(k.Started) }
-func (k Kit) Failed() bool        { return !k.Ended.IsZero() && k.Say != "" }
-func (k Kit) Worked() bool        { return !k.Ended.IsZero() && k.Say == "" }
+func (b Backup) Took() time.Duration { return b.Ended.Sub(b.Started) }
+func (b Backup) Failed() bool        { return !b.Ended.IsZero() && b.Say != "" }
+func (b Backup) Worked() bool        { return !b.Ended.IsZero() && b.Say == "" }
 
-// Packed is true for a kept Star that lives on in Box only.
-func (t Tryout) Packed() bool { return t.Decision == keep && t.Bench == "" && !t.Kit.Saved.IsZero() }
+// Archived is true for a kept Star that lives on in Box only.
+func (t Tryout) Archived() bool {
+	return t.Decision == keep && t.Bench == "" && !t.Backup.Saved.IsZero()
+}
 
 var (
-	errNoKit     = errors.New("there is no complete Kit of it in Box")
-	errNotPacked = errors.New("it isn't packed away")
+	errNoBackup    = errors.New("there is no complete backup of it in Box")
+	errNotArchived = errors.New("it isn't archived")
 )
 
-// kitCard is app.json. It goes to Box last and names every other file by its hash, so a half-saved Kit is never used.
-type kitCard struct {
+// backupCard is app.json. It goes to Box last and names every other file by its hash, so a half-saved backup is never used.
+type backupCard struct {
 	Repo   string            `json:"repo"`
 	Commit string            `json:"commit"`
 	Port   int               `json:"port"`
@@ -57,31 +59,31 @@ func hash(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// saveKits puts every kept Star that isn't in Box yet there. What fails is tried again on the next Night.
-func (a *App) saveKits(ctx context.Context) {
+// saveBackups puts every kept Star that isn't in Box yet there. What fails is tried again on the next Night.
+func (a *App) saveBackups(ctx context.Context) {
 	a.boxing.Lock()
 	defer a.boxing.Unlock()
 	all, err := a.Store.tryouts(`WHERE outcome = ? AND decision = ? AND saved IS NULL`, works, keep)
 	if err != nil {
-		log.Printf("saving Kits: %v", err)
+		log.Printf("saving backups: %v", err)
 		return
 	}
 	for _, t := range all {
-		if err := a.saveKit(ctx, t); err != nil {
-			log.Printf("saving the Kit of %s: %v", t.Repo, err)
+		if err := a.saveBackup(ctx, t); err != nil {
+			log.Printf("saving the backup of %s: %v", t.Repo, err)
 		}
 	}
 }
 
-func (a *App) saveKit(ctx context.Context, t Tryout) error {
-	card := kitCard{t.Repo, t.Commit, t.Port, t.Name, t.Line, t.Review, t.Started, map[string]string{}}
+func (a *App) saveBackup(ctx context.Context, t Tryout) error {
+	card := backupCard{t.Repo, t.Commit, t.Port, t.Name, t.Line, t.Review, t.Started, map[string]string{}}
 	files := []struct {
 		name, path string
 		data       []byte
 	}{
-		{name: "source.tgz", path: filepath.Join(a.kit(t.ID), "source.tgz")},
-		{name: "setup.sh", path: filepath.Join(a.kit(t.ID), "setup.sh")},
-		{name: "start.sh", path: filepath.Join(a.kit(t.ID), "start.sh")},
+		{name: "source.tgz", path: filepath.Join(a.backupDir(t.ID), "source.tgz")},
+		{name: "setup.sh", path: filepath.Join(a.backupDir(t.ID), "setup.sh")},
+		{name: "start.sh", path: filepath.Join(a.backupDir(t.ID), "start.sh")},
 		{name: "screenshot.png", path: filepath.Join(a.Dir, "shots", t.Shot)},
 	}
 	for i := range files {
@@ -119,13 +121,13 @@ func (a *App) saveKit(ctx context.Context, t Tryout) error {
 	if err := b.upload(ctx, folder, "app.json", about); err != nil {
 		return err
 	}
-	return a.Store.KitSaved(t.ID, time.Now())
+	return a.Store.BackupSaved(t.ID, time.Now())
 }
 
 var commitHash = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// loadKit reads a Tryout's Kit from Box and makes sure that it is whole. Every other error than errNoKit is an outage.
-func loadKit(ctx context.Context, t Tryout) (card kitCard, files map[string][]byte, err error) {
+// loadBackup reads a Tryout's backup from Box and makes sure that it is whole. Every other error than errNoBackup is an outage.
+func loadBackup(ctx context.Context, t Tryout) (card backupCard, files map[string][]byte, err error) {
 	b, folder, err := openBox(ctx, t)
 	if err != nil {
 		return card, nil, err
@@ -137,7 +139,7 @@ func loadKit(ctx context.Context, t Tryout) (card kitCard, files map[string][]by
 	files = map[string][]byte{}
 	read := func(name string) error {
 		if ids[name] == "" {
-			return fmt.Errorf("%w: %s is missing", errNoKit, name)
+			return fmt.Errorf("%w: %s is missing", errNoBackup, name)
 		}
 		files[name], err = b.do(ctx, "GET", "/2.0/files/"+ids[name]+"/content", "", nil)
 		return err
@@ -147,22 +149,22 @@ func loadKit(ctx context.Context, t Tryout) (card kitCard, files map[string][]by
 	}
 	if json.Unmarshal(files["app.json"], &card) != nil || card.Repo != t.Repo || !commitHash.MatchString(card.Commit) ||
 		card.Files["setup.sh"] == "" || card.Files["start.sh"] == "" {
-		return card, nil, fmt.Errorf("%w: app.json makes no sense", errNoKit)
+		return card, nil, fmt.Errorf("%w: app.json makes no sense", errNoBackup)
 	}
 	for name, want := range card.Files {
 		if err := read(name); err != nil {
 			return card, nil, err
 		}
 		if hash(files[name]) != want {
-			return card, nil, fmt.Errorf("%w: %s isn't the one app.json names", errNoKit, name)
+			return card, nil, fmt.Errorf("%w: %s isn't the one app.json names", errNoBackup, name)
 		}
 	}
 	return card, files, nil
 }
 
-// Build makes a packed Star's app again from its Kit. No model is involved, and it is checked like a Tryout.
+// Restore makes a archived Star's app again from its backup. No model is involved, and it is checked like a Tryout.
 // ready is called once it is certain to start.
-func (a *App) Build(ctx context.Context, id int64, ready func()) error {
+func (a *App) Restore(ctx context.Context, id int64, ready func()) error {
 	release, err := a.alone()
 	if err != nil {
 		return err
@@ -173,59 +175,59 @@ func (a *App) Build(ctx context.Context, id int64, ready func()) error {
 	if err != nil {
 		return err
 	}
-	if !t.Packed() {
-		return errNotPacked
+	if !t.Archived() {
+		return errNotArchived
 	}
-	if t.Kit.Bench != "" {
-		return fmt.Errorf("%s is left from the last time, and can't be destroyed", t.Kit.Bench)
+	if t.Backup.Bench != "" {
+		return fmt.Errorf("%s is left from the last time, and can't be destroyed", t.Backup.Bench)
 	}
-	t.Kit = Kit{Saved: t.Kit.Saved, Started: time.Now(), Say: "Getting its Kit from Box"}
-	if err := a.Store.SaveBuild(t); err != nil {
+	t.Backup = Backup{Saved: t.Backup.Saved, Started: time.Now(), Say: "Downloading the backup from Box"}
+	if err := a.Store.SaveRestore(t); err != nil {
 		return err
 	}
 	ready()
 	defer stayAwake(ctx)()
 
-	why, err := a.build(ctx, &t)
+	why, err := a.restore(ctx, &t)
 	if err != nil {
-		log.Printf("building %s again: %v", t.Repo, err)
+		log.Printf("restoring %s: %v", t.Repo, err)
 		why = "Something of ours broke: " + clip(err.Error(), 300)
 	}
 	after, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer done()
-	t.Kit.Say, t.Kit.Ended = why, time.Now()
+	t.Backup.Say, t.Backup.Ended = why, time.Now()
 	if why == "" {
 		if err := a.Store.SaveRun(t); err != nil {
 			return err
 		}
-		t.Kit.Bench = ""
+		t.Backup.Bench = ""
 		if err := a.Sprites.Stop(after, t.Bench); err != nil {
 			log.Printf("putting %s to sleep: %v", t.Bench, err)
 		}
 	} else {
-		a.discardBuild(after, &t)
+		a.destroyRestored(after, &t)
 	}
-	return a.Store.SaveBuild(t)
+	return a.Store.SaveRestore(t)
 }
 
-// build returns why the app doesn't count, or "" if it does. An error means that something of ours broke.
-func (a *App) build(ctx context.Context, t *Tryout) (why string, err error) {
+// restore returns why the app doesn't count, or "" if it does. An error means that something of ours broke.
+func (a *App) restore(ctx context.Context, t *Tryout) (why string, err error) {
 	say := func(what string) error {
-		t.Kit.Say = what
-		return a.Store.SaveBuild(*t)
+		t.Backup.Say = what
+		return a.Store.SaveRestore(*t)
 	}
-	card, files, err := loadKit(ctx, *t)
+	card, files, err := loadBackup(ctx, *t)
 	if err != nil {
 		return "", err
 	}
-	t.Kit.Bench = benchName(t.Repo) // written down before it exists, so a crash can't leave it behind
+	t.Backup.Bench = benchName(t.Repo) // written down before it exists, so a crash can't leave it behind
 	if err := say("Getting a clean computer"); err != nil {
 		return "", err
 	}
-	if err := a.Sprites.Fork(ctx, a.Base, "v1", t.Kit.Bench); err != nil {
+	if err := a.Sprites.Fork(ctx, a.Base, "v1", t.Backup.Bench); err != nil {
 		return "", err
 	}
-	if err := say("Building it from its Kit"); err != nil {
+	if err := say("Restoring the app from its backup"); err != nil {
 		return "", err
 	}
 	// A setup may use git to undo its own changes, as it could during the Tryout.
@@ -237,19 +239,19 @@ func (a *App) build(ctx context.Context, t *Tryout) (why string, err error) {
 		if files[name] == nil {
 			continue
 		}
-		if err := a.Sprites.Write(ctx, t.Kit.Bench, "/home/sprite/"+name, files[name]); err != nil {
+		if err := a.Sprites.Write(ctx, t.Backup.Bench, "/home/sprite/"+name, files[name]); err != nil {
 			return "", err
 		}
 	}
 	// The API writes files as root.
-	out, exit, err := a.Sprites.Exec(ctx, t.Kit.Bench, "cd /home/sprite && sudo chown sprite:sprite setup.sh start.sh && mkdir star && "+unpack, 4*time.Minute, 2000)
+	out, exit, err := a.Sprites.Exec(ctx, t.Backup.Bench, "cd /home/sprite && sudo chown sprite:sprite setup.sh start.sh && mkdir star && "+unpack, 4*time.Minute, 2000)
 	if err != nil {
 		return "", err
 	}
 	if exit != 0 {
 		return "", fmt.Errorf("unpacking: %s", out)
 	}
-	if out, exit, err = a.Sprites.Exec(ctx, t.Kit.Bench, "bash /home/sprite/setup.sh", 10*time.Minute, 2000); err != nil {
+	if out, exit, err = a.Sprites.Exec(ctx, t.Backup.Bench, "bash /home/sprite/setup.sh", 10*time.Minute, 2000); err != nil {
 		return "", err
 	}
 	if exit != 0 {
@@ -259,31 +261,31 @@ func (a *App) build(ctx context.Context, t *Tryout) (why string, err error) {
 	if err := say("Opening the page, putting it to sleep, and opening it again"); err != nil {
 		return "", err
 	}
-	t.Bench, t.Port = t.Kit.Bench, card.Port
+	t.Bench, t.Port = t.Backup.Bench, card.Port
 	checking, cancel := context.WithTimeout(ctx, maxCheck)
 	defer cancel()
 	if why, err = a.check(checking, t); why != "" {
-		why = "It was built, but " + why + "."
+		why = "It was restored, but " + why + "."
 	}
 	return why, err
 }
 
-// discardBuild destroys the Bench of a build that came to nothing. The name stays if that fails, so it is tried again later.
-func (a *App) discardBuild(ctx context.Context, t *Tryout) {
-	if t.Kit.Bench == "" {
+// destroyRestored destroys the Bench of a restore that failed. The name stays if that fails, so it is tried again later.
+func (a *App) destroyRestored(ctx context.Context, t *Tryout) {
+	if t.Backup.Bench == "" {
 		return
 	}
-	if err := a.Sprites.Destroy(ctx, t.Kit.Bench); err != nil {
-		log.Printf("destroying %s: %v", t.Kit.Bench, err)
+	if err := a.Sprites.Destroy(ctx, t.Backup.Bench); err != nil {
+		log.Printf("destroying %s: %v", t.Backup.Bench, err)
 		return
 	}
-	t.Kit.Bench = ""
+	t.Backup.Bench = ""
 }
 
 // Box is reached through a Sprites connector, so there is no key here.
 type Box struct{ gateway string }
 
-// openBox returns the Tryout's own folder, and makes it if needed. A later Tryout of the same Star never touches an earlier Kit.
+// openBox returns the Tryout's own folder, and makes it if needed. A later Tryout of the same Star never touches an earlier backup.
 func openBox(ctx context.Context, t Tryout) (b Box, folder string, err error) {
 	if b.gateway, err = findGateway("box"); err != nil {
 		return b, "", err

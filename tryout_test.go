@@ -31,7 +31,7 @@ type fly struct {
 	slept   bool
 	broken  string // a path ending that answers 500
 	files   map[string][]byte
-	setup   int // how setup.sh ends when a Kit is built
+	setup   int // how setup.sh ends when a backup is built
 }
 
 func picture(colours ...color.Color) []byte {
@@ -306,20 +306,20 @@ func TestANight(t *testing.T) {
 func TestTossedUntilTheNextNight(t *testing.T) {
 	f := newFly(t)
 	a := newApp(t, f, says(claimsWorks), star("a/1"), star("a/2"), star("a/3"))
-	kept, tossed, undone := try(t, a, "a/1"), try(t, a, "a/2"), try(t, a, "a/3")
+	kept, discarded, undone := try(t, a, "a/1"), try(t, a, "a/2"), try(t, a, "a/3")
 	a.Store.Decide(kept.ID, keep, time.Now())
-	a.Store.Decide(tossed.ID, toss, time.Now())
-	a.Store.Decide(undone.ID, toss, time.Now())
+	a.Store.Decide(discarded.ID, discard, time.Now())
+	a.Store.Decide(undone.ID, discard, time.Now())
 	a.Store.Decide(undone.ID, "", time.Now())
 	a.tidy(t.Context(), false)
 	if len(f.benches) != 3 {
-		t.Fatalf("tossed too early: %v", f.benches)
+		t.Fatalf("discarded too early: %v", f.benches)
 	}
 	a.tidy(t.Context(), true)
-	if _, there := f.benches[tossed.Bench]; there || len(f.benches) != 2 {
+	if _, there := f.benches[discarded.Bench]; there || len(f.benches) != 2 {
 		t.Fatalf("left: %v", f.benches)
 	}
-	if got, _ := a.Store.Tryout(tossed.ID); got.Bench != "" || got.Outcome != works {
+	if got, _ := a.Store.Tryout(discarded.ID); got.Bench != "" || got.Outcome != works {
 		t.Fatalf("got %+v", got)
 	}
 }

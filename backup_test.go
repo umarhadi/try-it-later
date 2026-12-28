@@ -128,7 +128,7 @@ func TestKeepSavesAKit(t *testing.T) {
 	got := try(t, a, "a/b")
 	b := newBrowser(t, a)
 	b.signIn()
-	saved := func() bool { got, _ = a.Store.Tryout(got.ID); return !got.Kit.Saved.IsZero() }
+	saved := func() bool { got, _ = a.Store.Tryout(got.ID); return !got.Backup.Saved.IsZero() }
 
 	x.set(func() { x.down = true })
 	if w := b.send("POST", "/decide", form(got, "what", keep)); w.Code != 303 {
@@ -137,15 +137,15 @@ func TestKeepSavesAKit(t *testing.T) {
 	if saved(); got.Decision != keep {
 		t.Fatal("with Box down, it wasn't kept")
 	}
-	if w := b.send("POST", "/pack", form(got)); w.Code != 409 || len(f.benches) != 1 {
-		t.Fatalf("packed away without a Kit: %d, %v", w.Code, f.benches)
+	if w := b.send("POST", "/archive", form(got)); w.Code != 409 || len(f.benches) != 1 {
+		t.Fatalf("archived without a backup: %d, %v", w.Code, f.benches)
 	}
-	a.saveKits(t.Context()) // Keep's own upload is over after this, and this one fails too
+	a.saveBackups(t.Context()) // Keep's own upload is over after this, and this one fails too
 	if saved() {
 		t.Fatal("saved while Box was down")
 	}
 	x.set(func() { x.down = false })
-	a.saveKits(t.Context()) // what a Night does first
+	a.saveBackups(t.Context()) // what a Night does first
 	if !saved() {
 		t.Fatal("the upload wasn't tried again")
 	}
@@ -153,25 +153,25 @@ func TestKeepSavesAKit(t *testing.T) {
 	if !slices.Equal(x.wrote, want) {
 		t.Fatalf("wrote %v, want %v", x.wrote, want)
 	}
-	a.saveKits(t.Context())
+	a.saveBackups(t.Context())
 	if len(x.wrote) != 5 {
 		t.Fatalf("saved twice: %v", x.wrote)
 	}
 
 	time.Sleep(time.Second)   // folders are named to the second
-	again := try(t, a, "a/b") // a later Tryout of the same Star leaves the first Kit alone
-	os.Remove(filepath.Join(a.kit(again.ID), "setup.sh"))
+	again := try(t, a, "a/b") // a later Tryout of the same Star leaves the first backup alone
+	os.Remove(filepath.Join(a.backupDir(again.ID), "setup.sh"))
 	if w := b.send("POST", "/decide", form(again, "what", keep)); w.Code != 303 {
 		t.Fatalf("Keep answered %d", w.Code)
 	}
-	until(t, "Keep saves the Kit", func() bool { k, _ := a.Store.Tryout(again.ID); return !k.Kit.Saved.IsZero() })
+	until(t, "Keep saves the backup", func() bool { k, _ := a.Store.Tryout(again.ID); return !k.Backup.Saved.IsZero() })
 	if len(x.wrote) != 10 || len(x.names) != 2+2*(1+5) {
 		t.Fatalf("wrote %v into %v", x.wrote, x.names)
 	}
 }
 
-// packed returns a kept Star whose Kit is in Box and whose Bench has been destroyed.
-func packed(t *testing.T) (*fly, *box, *App, *browser, Tryout) {
+// archived returns a kept Star whose backup is in Box and whose Bench has been destroyed.
+func archived(t *testing.T) (*fly, *box, *App, *browser, Tryout) {
 	f, x := newFly(t), newBox(t)
 	a := newApp(t, f, says(claimsWorks), star("a/b"))
 	got := try(t, a, "a/b")
@@ -179,37 +179,37 @@ func packed(t *testing.T) (*fly, *box, *App, *browser, Tryout) {
 	b := newBrowser(t, a)
 	b.signIn()
 	b.send("POST", "/decide", form(got, "what", keep))
-	until(t, "Keep saves the Kit", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Kit.Saved.IsZero() })
+	until(t, "Keep saves the backup", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Backup.Saved.IsZero() })
 	b.cookie, b.was = "", b.cookie
-	if page := b.get("/wall?star=a/b"); strings.Contains(page, "was destroyed") {
+	if page := b.get("/repos?star=a/b"); strings.Contains(page, "Archived.") {
 		t.Fatal("a Visitor is told that a sleeping app was destroyed")
 	}
 	b.cookie = b.was
-	if page := b.get("/morning"); !strings.Contains(page, `action="/pack"`) || !strings.Contains(page, "is lost") {
-		t.Fatal("packing away isn't offered, or doesn't warn")
+	if page := b.get("/today"); !strings.Contains(page, `action="/archive"`) || !strings.Contains(page, "is lost") {
+		t.Fatal("archiving isn't offered, or doesn't warn")
 	}
-	if w := b.send("POST", "/pack", form(got)); w.Code != 303 || len(f.benches) != 0 {
-		t.Fatalf("packing away answered %d, left %v", w.Code, f.benches)
+	if w := b.send("POST", "/archive", form(got)); w.Code != 303 || len(f.benches) != 0 {
+		t.Fatalf("archiving answered %d, left %v", w.Code, f.benches)
 	}
 	got, _ = a.Store.Tryout(got.ID)
 	return f, x, a, b, got
 }
 
 func TestPackedAwayAndBack(t *testing.T) {
-	f, _, a, b, old := packed(t)
-	if page := b.get("/morning"); !strings.Contains(page, `action="/build"`) || strings.Contains(page, `action="/try"`) {
-		t.Fatal("a packed Star isn't offered from its Kit")
+	f, _, a, b, old := archived(t)
+	if page := b.get("/today"); !strings.Contains(page, `action="/restore"`) || strings.Contains(page, `action="/try"`) {
+		t.Fatal("a archived Star isn't offered from its backup")
 	}
-	if w := b.send("POST", "/build", form(old)); w.Code != 303 {
+	if w := b.send("POST", "/restore", form(old)); w.Code != 303 {
 		t.Fatalf("Open answered %d: %s", w.Code, w.Body)
 	}
-	until(t, "it is built again", func() bool { k, _ := a.Store.Tryout(old.ID); return !k.Kit.Ended.IsZero() })
+	until(t, "it is restored", func() bool { k, _ := a.Store.Tryout(old.ID); return !k.Backup.Ended.IsZero() })
 	got, _ := a.Store.Tryout(old.ID)
-	if asleep, there := f.benches[got.Bench]; !there || !asleep || len(f.benches) != 1 || got.Bench == old.Bench || got.URL != f.URL || !got.Kit.Worked() {
+	if asleep, there := f.benches[got.Bench]; !there || !asleep || len(f.benches) != 1 || got.Bench == old.Bench || got.URL != f.URL || !got.Backup.Worked() {
 		t.Fatalf("got %+v, Benches %v", got, f.benches)
 	}
 	if string(f.files["/home/sprite/setup.sh"]) != "a file" || !f.slept {
-		t.Fatalf("not built from the Kit, or not checked: %v", f.files)
+		t.Fatalf("not built from the backup, or not checked: %v", f.files)
 	}
 	if !got.Ended.Equal(old.Ended) || got.Review != old.Review || got.Decision != keep {
 		t.Fatalf("the Tryout itself changed: %+v", got)
@@ -217,10 +217,10 @@ func TestPackedAwayAndBack(t *testing.T) {
 	if l, _ := a.Store.Ledger(); l.Tryouts != 1 {
 		t.Fatalf("the Ledger counts it as a Tryout: %+v", l)
 	}
-	if page := b.get("/morning"); !strings.Contains(page, "Built again from Box in") || !strings.Contains(page, "Open it") {
+	if page := b.get("/today"); !strings.Contains(page, "Restored from Box in") || !strings.Contains(page, "Open it") {
 		t.Fatal("the page doesn't say that it is back")
 	}
-	if w := b.send("POST", "/build", form(old)); w.Code != 409 {
+	if w := b.send("POST", "/restore", form(old)); w.Code != 409 {
 		t.Fatalf("building what is already there answered %d", w.Code)
 	}
 }
@@ -230,26 +230,26 @@ func TestABuildThatFails(t *testing.T) {
 		breaks func(f *fly, x *box)
 		why    string
 	}{
-		"setup":         {func(f *fly, _ *box) { f.setup = 1 }, "setup didn&#39;t finish: a package is gone"},
-		"a blank page":  {func(f *fly, _ *box) { f.page = func(bool) Page { return Page{PNG: goodPage.PNG[:9]} } }, "It was built, but"},
-		"Box is down":   {func(_ *fly, x *box) { x.set(func() { x.down = true }) }, "Something of ours broke"},
-		"a changed Kit": {func(_ *fly, x *box) { x.set(func() { x.content[x.names["102/setup.sh"]] = []byte("rm -rf /") }) }, "isn&#39;t the one app.json names"},
+		"setup":            {func(f *fly, _ *box) { f.setup = 1 }, "setup didn&#39;t finish: a package is gone"},
+		"a blank page":     {func(f *fly, _ *box) { f.page = func(bool) Page { return Page{PNG: goodPage.PNG[:9]} } }, "It was restored, but"},
+		"Box is down":      {func(_ *fly, x *box) { x.set(func() { x.down = true }) }, "Something of ours broke"},
+		"a changed backup": {func(_ *fly, x *box) { x.set(func() { x.content[x.names["102/setup.sh"]] = []byte("rm -rf /") }) }, "isn&#39;t the one app.json names"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, x, a, b, old := packed(t)
+			f, x, a, b, old := archived(t)
 			c.breaks(f, x)
-			if err := a.Build(t.Context(), old.ID, func() {}); err != nil {
+			if err := a.Restore(t.Context(), old.ID, func() {}); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := a.Store.Tryout(old.ID)
-			if len(f.benches) != 0 || !got.Packed() || got.Shot != old.Shot {
+			if len(f.benches) != 0 || !got.Archived() || got.Shot != old.Shot {
 				t.Fatalf("got %+v, Benches %v", got, f.benches)
 			}
-			if page := b.get("/morning"); !strings.Contains(page, c.why) || !strings.Contains(page, `action="/build"`) {
+			if page := b.get("/today"); !strings.Contains(page, c.why) || !strings.Contains(page, `action="/restore"`) {
 				t.Fatalf("the Owner isn't told %q, or can't go on", c.why)
 			}
 			b.cookie = ""
-			if page := b.get("/wall?star=a/b"); strings.Contains(page, c.why) || strings.Contains(page, `action="/build"`) {
+			if page := b.get("/repos?star=a/b"); strings.Contains(page, c.why) || strings.Contains(page, `action="/restore"`) {
 				t.Fatal("a Visitor sees what is the Owner's")
 			}
 		})
@@ -263,37 +263,37 @@ func TestPackingNeedsTheKitItself(t *testing.T) {
 	b := newBrowser(t, a)
 	b.signIn()
 	a.Store.Decide(got.ID, keep, time.Now())
-	a.saveKits(t.Context())
+	a.saveBackups(t.Context())
 	x.set(func() { delete(x.names, "102/start.sh") }) // deleted in Box since
-	if w := b.send("POST", "/pack", form(got)); w.Code != 409 || len(f.benches) != 1 {
+	if w := b.send("POST", "/archive", form(got)); w.Code != 409 || len(f.benches) != 1 {
 		t.Fatalf("answered %d, Benches %v", w.Code, f.benches)
 	}
-	until(t, "the Kit is saved again", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Kit.Saved.IsZero() })
+	until(t, "the backup is saved again", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Backup.Saved.IsZero() })
 	x.set(func() { x.down = true })
-	if w := b.send("POST", "/pack", form(got)); w.Code != 500 || len(f.benches) != 1 {
+	if w := b.send("POST", "/archive", form(got)); w.Code != 500 || len(f.benches) != 1 {
 		t.Fatalf("with Box down, it answered %d, Benches %v", w.Code, f.benches)
 	}
 	x.set(func() { x.down = false })
-	if w := b.send("POST", "/pack", form(got)); w.Code != 303 || len(f.benches) != 0 {
-		t.Fatalf("with a whole Kit, it answered %d, Benches %v", w.Code, f.benches)
+	if w := b.send("POST", "/archive", form(got)); w.Code != 303 || len(f.benches) != 0 {
+		t.Fatalf("with a whole backup, it answered %d, Benches %v", w.Code, f.benches)
 	}
 }
 
 func TestACrashWhileBuilding(t *testing.T) {
-	f, _, a, _, got := packed(t)
+	f, _, a, _, got := archived(t)
 	f.benches["bench-b-lost"] = false
-	got.Kit.Started, got.Kit.Bench = time.Now(), "bench-b-lost"
-	a.Store.SaveBuild(got)
+	got.Backup.Started, got.Backup.Bench = time.Now(), "bench-b-lost"
+	a.Store.SaveRestore(got)
 	a.tidy(t.Context(), false)
-	if got, _ = a.Store.Tryout(got.ID); len(f.benches) != 0 || !got.Kit.Failed() || !got.Packed() {
+	if got, _ = a.Store.Tryout(got.ID); len(f.benches) != 0 || !got.Backup.Failed() || !got.Archived() {
 		t.Fatalf("got %+v, Benches %v", got, f.benches)
 	}
 	f.benches["bench-b-new"] = false // it crashed right after the app moved in
-	got.Kit.Ended, got.Kit.Bench, got.Bench = time.Time{}, "bench-b-new", "bench-b-new"
-	a.Store.SaveBuild(got)
+	got.Backup.Ended, got.Backup.Bench, got.Bench = time.Time{}, "bench-b-new", "bench-b-new"
+	a.Store.SaveRestore(got)
 	a.Store.SaveRun(got)
 	a.tidy(t.Context(), false)
-	if got, _ = a.Store.Tryout(got.ID); len(f.benches) != 1 || got.Bench != "bench-b-new" || !got.Kit.Worked() {
+	if got, _ = a.Store.Tryout(got.ID); len(f.benches) != 1 || got.Bench != "bench-b-new" || !got.Backup.Worked() {
 		t.Fatalf("got %+v, Benches %v", got, f.benches)
 	}
 }

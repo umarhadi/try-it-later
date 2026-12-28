@@ -2,7 +2,7 @@
 
 I have starred 865 GitHub repos and tried almost none of them. This agent tries them for me.
 
-Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is a live app to keep or toss. Nothing was installed on my laptop.
+Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is a live app to keep or discard. Nothing was installed on my laptop.
 
 Somebody already built these apps. They only needed someone to try them.
 
@@ -23,8 +23,7 @@ Two kinds of Sprite, and only one of them is trusted.
 3. **Claude Code gets it running.** Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. If not, that Sprite is destroyed and the next star gets its turn, up to five.
-
-6. **If I keep it, it is packed into Box** as a Kit: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. Its Sprite can then be destroyed. One click builds it again on a new Sprite, by code alone, and checks it as strictly as the first time.
+6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. One click restores it on a new Sprite, by code alone, and checks it as strictly as the first time.
 
 Every failure is counted on the dashboard too.
 

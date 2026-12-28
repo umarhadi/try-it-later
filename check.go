@@ -79,7 +79,7 @@ func oneColour(m image.Image) bool {
 	return other*2000 < seen // under 0.05%
 }
 
-// accent picks the strongest colour in a picture, for the Morning page. A grey picture gives "".
+// accent picks the strongest colour in a picture, for the Today page. A grey picture gives "".
 func accent(data []byte) string {
 	m, err := png.Decode(bytes.NewReader(data))
 	if err != nil {

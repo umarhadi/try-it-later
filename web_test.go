@@ -96,7 +96,7 @@ func TestAVisitorOnlyLooks(t *testing.T) {
 	a := newApp(t, f, nastyModel(), star("a/b"), star("c/d"))
 	x := try(t, a, "a/b")
 	b := newBrowser(t, a)
-	for _, path := range []string{"/wall", "/wall?star=a/b", "/star?repo=a/b", "/tiles?find=a"} {
+	for _, path := range []string{"/repos", "/repos?star=a/b", "/star?repo=a/b", "/tiles?find=a"} {
 		page := b.get(path)
 		for _, secret := range []string{f.URL, x.Bench, "cat README.md", commit, `action="/try"`, `action="/decide"`, nasty} {
 			if strings.Contains(page, secret) {
@@ -104,12 +104,12 @@ func TestAVisitorOnlyLooks(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/try", "/night", "/stop", "/decide", "/delete", "/pack", "/build", "/publish", "/show", "/signout"} {
+	for _, path := range []string{"/try", "/night", "/stop", "/decide", "/delete", "/archive", "/restore", "/publish", "/show", "/signout"} {
 		if w := b.send("POST", path, form(x, "repo", "c/d", "what", "keep", "yes", "1")); w.Code != 403 {
 			t.Errorf("POST %s answered %d", path, w.Code)
 		}
 	}
-	for _, path := range []string{"/morning", "/steps?repo=a/b"} {
+	for _, path := range []string{"/today", "/steps?repo=a/b"} {
 		if w := b.send("GET", path, nil); w.Code != 303 || w.Header().Get("Location") != "/signin" {
 			t.Errorf("GET %s answered %d", path, w.Code)
 		}
@@ -128,8 +128,8 @@ func TestTheOwnerDecides(t *testing.T) {
 	x := try(t, a, "a/b")
 	b := newBrowser(t, a)
 	b.signIn()
-	if page := b.get("/morning"); !strings.Contains(page, "Hello") || !strings.Contains(page, "Keep") || !strings.Contains(page, "cat README.md") {
-		t.Fatalf("the Morning page: %s", page)
+	if page := b.get("/today"); !strings.Contains(page, "Hello") || !strings.Contains(page, "Keep") || !strings.Contains(page, "cat README.md") {
+		t.Fatalf("the Today page: %s", page)
 	}
 	press := func(path string, want int, more ...string) Tryout {
 		t.Helper()
@@ -144,7 +144,7 @@ func TestTheOwnerDecides(t *testing.T) {
 	}
 	press("/show", 409, "yes", "1")    // not kept yet
 	press("/publish", 409, "yes", "1") // not decided yet
-	press("/delete", 409)              // not tossed
+	press("/delete", 409)              // not discarded
 	press("/decide", 409, "what", "sell")
 	if got := press("/decide", 303, "what", keep); got.Decision != keep {
 		t.Fatal("not kept")
@@ -153,20 +153,20 @@ func TestTheOwnerDecides(t *testing.T) {
 		t.Fatal("not on show")
 	}
 	b.cookie = ""
-	if page := b.get("/wall?star=a/b"); !strings.Contains(page, "/app?id=1") {
+	if page := b.get("/repos?star=a/b"); !strings.Contains(page, "/app?id=1") {
 		t.Fatal("a Visitor isn't offered an app that is on show")
 	}
 	if page := b.get("/app?id=1"); !strings.Contains(page, f.URL) {
 		t.Fatal("a Visitor can't open an app that is on show")
 	}
 	b.signIn()
-	if got := press("/decide", 303, "what", toss); got.OnShow || got.Decision != toss || len(f.benches) != 1 {
-		t.Fatalf("tossed: %+v, %v", got, f.benches)
+	if got := press("/decide", 303, "what", discard); got.OnShow || got.Decision != discard || len(f.benches) != 1 {
+		t.Fatalf("discarded: %+v, %v", got, f.benches)
 	}
 	if got := press("/decide", 303, "what", ""); got.Decision != "" {
 		t.Fatal("not undone")
 	}
-	press("/decide", 303, "what", toss)
+	press("/decide", 303, "what", discard)
 	if got := press("/delete", 303); got.Bench != "" || len(f.benches) != 0 {
 		t.Fatalf("not deleted: %+v, %v", got, f.benches)
 	}
@@ -179,14 +179,14 @@ func TestTheReplay(t *testing.T) {
 	a.Model = says(Answer{Claim: failed, Line: "Its database is gone."})
 	bad := try(t, a, "e/f")
 	b := newBrowser(t, a)
-	if w := b.send("GET", "/", nil); w.Header().Get("Location") != "/wall" {
+	if w := b.send("GET", "/", nil); w.Header().Get("Location") != "/repos" {
 		t.Fatalf("with nothing published, a Visitor lands on %s", w.Header().Get("Location"))
 	}
 	b.signIn()
 	for _, p := range []struct {
 		path string
 		form url.Values
-	}{{"/decide", form(x, "what", keep)}, {"/decide", form(unpublished, "what", toss)}, {"/publish", form(x, "yes", "1")}, {"/publish", form(bad, "yes", "1")}} {
+	}{{"/decide", form(x, "what", keep)}, {"/decide", form(unpublished, "what", discard)}, {"/publish", form(x, "yes", "1")}, {"/publish", form(bad, "yes", "1")}} {
 		if w := b.send("POST", p.path, p.form); w.Code != 303 {
 			t.Fatalf("%s answered %d", p.path, w.Code)
 		}
@@ -271,12 +271,12 @@ func TestABenchDeletedElsewhere(t *testing.T) {
 	b := newBrowser(t, a)
 	b.signIn()
 	f.broken = x.Bench // an outage is not a deletion
-	if page := b.get("/morning"); !strings.Contains(page, "Open it") {
+	if page := b.get("/today"); !strings.Contains(page, "Open it") {
 		t.Fatal("an outage made the app look gone")
 	}
 	f.broken = ""
 	delete(f.benches, x.Bench)
-	if page := b.get("/morning"); strings.Contains(page, "Open it") || !strings.Contains(page, "is gone") {
+	if page := b.get("/today"); strings.Contains(page, "Open it") || !strings.Contains(page, "has been deleted") {
 		t.Fatal("the app is still offered")
 	}
 }
@@ -293,7 +293,7 @@ func TestStartingFromTheDashboard(t *testing.T) {
 	if w := b.send("POST", "/try", url.Values{"repo": {"a/b"}}); w.Code != 303 {
 		t.Fatalf("answered %d", w.Code)
 	}
-	if w := b.send("POST", "/night", nil); w.Header().Get("Location") != "/wall?say=busy" {
+	if w := b.send("POST", "/night", nil); w.Header().Get("Location") != "/repos?say=busy" {
 		t.Fatalf("a Night beside a Tryout: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	close(hold)

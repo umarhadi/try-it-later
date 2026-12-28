@@ -29,7 +29,7 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .live p span { opacity: .75; }
 .live time { font-variant-numeric: tabular-nums; }
 
-/* the Wall */
+/* all repos */
 .intro { display: grid; gap: 12px; }
 .intro h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.1; letter-spacing: -.03em; font-weight: 600; }
 .intro > p { color: var(--text-2); font-size: var(--fs-lg); }
@@ -56,7 +56,7 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .tile.amber { background: var(--amber); } .tile.red { background: var(--red); } .tile.green { background: var(--green); }
 .tile.shot { width: 119px; height: 88px; }
 .tile.shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-.tile.tossed { opacity: .4; }
+.tile.discarded { opacity: .4; }
 .tile.running { background: var(--accent); animation: pulse 1s infinite alternate; }
 #panel { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; border-radius: 14px; }
 .card { display: grid; gap: 12px; padding: 18px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -74,12 +74,12 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .steps time { color: var(--text-4); }
 .steps pre { max-height: 260px; overflow: auto; margin: 6px 0; padding: 10px; border-radius: var(--r-sm); background: var(--sunken); font: var(--fs-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* the Morning page takes its colour from the app */
-.morning { --tint: #d9a55b; min-height: 100vh; background: color-mix(in oklab, var(--tint) 20%, var(--bg)); padding: 20px clamp(16px, 4vw, 56px) 110px; }
-.morning > header { display: flex; justify-content: space-between; color: var(--text-2); }
-.morning > header nav { display: flex; gap: 18px; }
-.morning main { display: grid; gap: 40px; max-width: 1240px; margin: clamp(20px, 5vh, 56px) auto 0; }
-.morning article { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
+/* the Today page takes its colour from the app */
+.today { --tint: #d9a55b; min-height: 100vh; background: color-mix(in oklab, var(--tint) 20%, var(--bg)); padding: 20px clamp(16px, 4vw, 56px) 110px; }
+.today > header { display: flex; justify-content: space-between; color: var(--text-2); }
+.today > header nav { display: flex; gap: 18px; }
+.today main { display: grid; gap: 40px; max-width: 1240px; margin: clamp(20px, 5vh, 56px) auto 0; }
+.today article { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
 .window { display: block; border-radius: 16px; overflow: hidden; background: var(--surface); box-shadow: 0 30px 60px -24px color-mix(in oklab, var(--tint) 60%, #0008), 0 0 0 1px color-mix(in oklab, var(--tint) 35%, transparent); }
 .window img { display: block; width: 100%; }
 .words { display: grid; gap: 14px; overflow-wrap: anywhere; }
@@ -108,7 +108,7 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
   .side { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; border: 0; border-bottom: 1px solid var(--border); padding: 8px; }
   .side a, .side button { width: auto; white-space: nowrap; }
   .side .brand { margin: 0; }
-  .split, .morning article { grid-template-columns: minmax(0, 1fr); }
+  .split, .today article { grid-template-columns: minmax(0, 1fr); }
   #panel { position: static; max-height: none; order: -1; scroll-margin-top: 12px; }
   .using header span { display: none; } .using header b { flex: 1; }
 }

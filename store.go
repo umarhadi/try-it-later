@@ -20,8 +20,8 @@ const (
 )
 
 const (
-	keep = "keep"
-	toss = "toss"
+	keep    = "keep"
+	discard = "discard"
 )
 
 // Tryout is one attempt to get one Star running.
@@ -38,7 +38,7 @@ type Tryout struct {
 	Decided                     time.Time
 	Published, OnShow           bool // what the Owner lets a Visitor see
 	Lessons                     []Lesson
-	Kit                         Kit
+	Backup                      Backup
 }
 
 // Waited is how many days the Star waited for this.
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
   bench TEXT DEFAULT '', url TEXT DEFAULT '', shot TEXT DEFAULT '', accent TEXT DEFAULT '', decision TEXT DEFAULT '', decided INTEGER DEFAULT 0,
   published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
-CREATE TABLE IF NOT EXISTS kits(kit_of INTEGER PRIMARY KEY, saved INTEGER, build_started INTEGER DEFAULT 0, build_ended INTEGER DEFAULT 0, build_bench TEXT DEFAULT '', build_say TEXT DEFAULT '');`
+CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');`
 
 // openStore opens the one file that the dashboard and a Night share, each from its own process.
 func openStore(path string) (*Store, error) {
@@ -167,13 +167,13 @@ func (s *Store) Pickable() ([]Star, error) {
 }
 
 const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons,
-  COALESCE(saved, 0), COALESCE(build_started, 0), COALESCE(build_ended, 0), COALESCE(build_bench, ''), COALESCE(build_say, '')`
+  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, '')`
 
 // Tryouts returns the newest first.
 func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
 
 func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
-	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN kits ON kit_of = id `+where, args...)
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,15 +181,15 @@ func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
 	var all []Tryout
 	for rows.Next() {
 		var t Tryout
-		var starred, started, ended, decided, saved, buildStarted, buildEnded int64
+		var starred, started, ended, decided, saved, restoreStarted, restoreEnded int64
 		var lessons string
 		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
 			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons,
-			&saved, &buildStarted, &buildEnded, &t.Kit.Bench, &t.Kit.Say); err != nil {
+			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say); err != nil {
 			return nil, err
 		}
 		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
-		t.Kit.Saved, t.Kit.Started, t.Kit.Ended = at(saved), at(buildStarted), at(buildEnded)
+		t.Backup.Saved, t.Backup.Started, t.Backup.Ended = at(saved), at(restoreStarted), at(restoreEnded)
 		if err := json.Unmarshal([]byte(lessons), &t.Lessons); err != nil {
 			return nil, err
 		}
@@ -220,28 +220,28 @@ func (s *Store) Running() (Tryout, bool, error) {
 	return all[0], true, nil
 }
 
-// Building returns the Tryout whose app is being built again from its Kit, if there is one.
-func (s *Store) Building() (Tryout, bool, error) {
-	all, err := s.tryouts(`WHERE build_started > 0 AND build_ended = 0 LIMIT 1`)
+// Restoring returns the Tryout whose app is being restored, if there is one.
+func (s *Store) Restoring() (Tryout, bool, error) {
+	all, err := s.tryouts(`WHERE restore_started > 0 AND restore_ended = 0 LIMIT 1`)
 	if err != nil || len(all) == 0 {
 		return Tryout{}, false, err
 	}
 	return all[0], true, nil
 }
 
-// KitSaved records that all of a Tryout's Kit is in Box.
-func (s *Store) KitSaved(id int64, when time.Time) error {
-	return s.exec(`INSERT INTO kits(kit_of, saved) VALUES(?,?) ON CONFLICT DO UPDATE SET saved=excluded.saved`, id, ms(when))
+// BackupSaved records that all of a Tryout's backup is in Box.
+func (s *Store) BackupSaved(id int64, when time.Time) error {
+	return s.exec(`INSERT INTO backups(backup_of, saved) VALUES(?,?) ON CONFLICT DO UPDATE SET saved=excluded.saved`, id, ms(when))
 }
 
-// KitLost records that the Kit in Box isn't whole, so it is saved again.
-func (s *Store) KitLost(id int64) error {
-	return s.exec(`UPDATE kits SET saved=NULL WHERE kit_of=?`, id)
+// BackupLost records that the backup in Box isn't whole, so it is saved again.
+func (s *Store) BackupLost(id int64) error {
+	return s.exec(`UPDATE backups SET saved=NULL WHERE backup_of=?`, id)
 }
 
-// SaveBuild stores how building it again from the Kit is going.
-func (s *Store) SaveBuild(t Tryout) error {
-	return s.exec(`UPDATE kits SET build_started=?, build_ended=?, build_bench=?, build_say=? WHERE kit_of=?`, ms(t.Kit.Started), ms(t.Kit.Ended), t.Kit.Bench, t.Kit.Say, t.ID)
+// SaveRestore stores how restoring it is going.
+func (s *Store) SaveRestore(t Tryout) error {
+	return s.exec(`UPDATE backups SET restore_started=?, restore_ended=?, restore_bench=?, restore_say=? WHERE backup_of=?`, ms(t.Backup.Started), ms(t.Backup.Ended), t.Backup.Bench, t.Backup.Say, t.ID)
 }
 
 func (s *Store) StartTryout(t *Tryout) error {
@@ -263,7 +263,7 @@ func (s *Store) SaveRun(t Tryout) error {
 		ms(t.Ended), t.Outcome, t.Name, t.Line, t.Review, t.Commit, t.Port, t.Commands, t.Bench, t.URL, t.Shot, t.Accent, string(lessons), t.ID)
 }
 
-// Decide records keep, toss, or "" to undo. An app that isn't kept is no longer on show.
+// Decide records keep, discard, or "" to undo. An app that isn't kept is no longer on show.
 func (s *Store) Decide(id int64, what string, when time.Time) error {
 	if what == "" {
 		when = time.Time{}
@@ -354,7 +354,7 @@ func (s *Store) Steps(tryout int64) ([]Step, error) {
 type Ledger struct {
 	Nights, ByHand, Tryouts            int
 	Works, NeedsSecret, Failed, Broken int
-	Kept, Tossed                       int
+	Kept, Discarded                    int
 	Median                             time.Duration
 }
 
@@ -392,8 +392,8 @@ func (s *Store) Ledger() (l Ledger, err error) {
 		switch t.Decision {
 		case keep:
 			l.Kept++
-		case toss:
-			l.Tossed++
+		case discard:
+			l.Discarded++
 		}
 		took = append(took, t.Ended.Sub(t.Started))
 	}

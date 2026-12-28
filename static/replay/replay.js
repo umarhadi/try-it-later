@@ -39,9 +39,9 @@ async function play(t, n, data) {
   const count = el('b', { textContent: '0' });
   const next = button('Watch the agent try it');
   scene('waited',
-    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in the night'}` }),
+    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in a nightly run'}` }),
     el('h1', { textContent: t.repo.split('/')[1] }),
-    el('p', { className: 'huge' }, 'Starred ', t.starred, '. Waited ', count, ' ', t.waited === 1 ? 'day' : 'days', '.'),
+    el('p', { className: 'huge' }, 'Starred ', t.starred, '. Tried ', count, ' ', t.waited === 1 ? 'day' : 'days', ' later.'),
     next);
   next.focus({ preventScroll: true });
   const begun = performance.now();
@@ -78,32 +78,32 @@ async function play(t, n, data) {
 
   if (t.outcome !== 'works') {
     const on = button('Next');
-    scene('result', el('p', { className: `badge ${t.outcome === 'failed' ? 'red' : 'amber'}`, textContent: t.outcome === 'failed' ? "Didn't run" : 'Needs a key' }),
+    scene('result', el('p', { className: `badge ${t.outcome === 'failed' ? 'red' : 'amber'}`, textContent: t.outcome === 'failed' ? "Didn't run" : 'Needs an account or key' }),
       el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.line }),
-      el('p', { className: 'quiet', textContent: t.asked ? 'An honest answer is worth having too.' : 'The computer it ran on is already gone. The night goes on.' }), on);
+      el('p', { className: 'quiet', textContent: t.asked ? 'An honest answer is worth having too.' : 'Its computer has been deleted. The agent goes on to the next repo.' }), on);
     on.focus({ preventScroll: true });
     await choose([{ node: on, value: 1 }]);
     return null;
   }
 
   if (t.accent) stage.style.setProperty('--tint', t.accent);
-  const kept = button('Keep'), tossed = button('Toss', 'secondary');
+  const kept = button('Keep'), discarded = button('Discard', 'secondary');
   const listen = button('Listen', 'ghost');
   listen.addEventListener('click', () => {
     const busy = speechSynthesis.speaking;
     speechSynthesis.cancel();
     if (!busy) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(t.review), { lang: 'en-US' }));
   });
-  const answer = el('div', { className: 'answer' }, kept, tossed, listen);
+  const answer = el('div', { className: 'answer' }, kept, discarded, listen);
   scene('result app',
     el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` })),
     el('div', { className: 'words' },
-      el('p', { className: 'quiet', textContent: `Waited ${many(t.waited, 'day')}. Took ${t.took}.` }),
+      el('p', { className: 'quiet', textContent: `Starred ${many(t.waited, 'day')} before it was tried. It took the agent ${t.took}.` }),
       el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }), answer));
-  const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: tossed, value: 'toss', key: 't' }]);
+  const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: discarded, value: 'discard', key: 'd' }]);
   speechSynthesis.cancel();
 
-  const past = { keep: 'kept', toss: 'tossed' };
+  const past = { keep: 'kept', discard: 'discarded' };
   const on = button(n + 1 < data.tryouts.length ? 'Next' : 'The end');
   answer.replaceChildren(el('p', { className: 'verdict', textContent: `You ${past[mine]} it. ${mine === t.chose ? `So did ${data.owner}.` : `${data.owner} ${past[t.chose]} it.`}` }), on);
   if (t.open) answer.append(el('a', { className: 'btn btn-secondary btn-lg', href: t.open, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the real app' }));
@@ -124,17 +124,17 @@ async function run() {
   }
   const { tryouts } = data;
   if (!tryouts.length) {
-    scene('start', el('h1', { textContent: 'Nothing to replay yet.' }), el('p', { className: 'review', textContent: 'The first nights are still being tried.' }),
-      el('a', { className: 'btn btn-primary btn-lg', href: '../wall', textContent: 'See the Wall' }));
+    scene('start', el('h1', { textContent: 'Nothing to replay yet.' }), el('p', { className: 'review', textContent: 'The first real runs will show up here.' }),
+      el('a', { className: 'btn btn-primary btn-lg', href: '../repos', textContent: 'See all repos' }));
     return;
   }
   for (;;) {
     dots.replaceChildren(...tryouts.map(() => el('li')));
-    const go = button(`Play ${many(tryouts.length, 'real tryout')}`);
+    const go = button(`Play ${many(tryouts.length, 'real run')}`);
     scene('start',
       el('h1', { textContent: `${data.owner} starred ${data.stars.toLocaleString('en')} repos to try later.` }),
-      el('p', { className: 'huge', textContent: 'Later never came. So an agent tries them at night, and he wakes up to a running app.' }),
-      el('p', { className: 'review', textContent: 'Everything you are about to see really happened. You choose what to keep.' }), go);
+      el('p', { className: 'huge', textContent: 'Later never came. So every night an AI agent installs a few on clean cloud computers, until one works.' }),
+      el('p', { className: 'review', textContent: 'Everything you are about to see really happened. For each app, you choose: keep it or discard it.' }), go);
     go.focus({ preventScroll: true });
     await choose([{ node: go, value: 1 }]);
     const mine = [];
@@ -149,12 +149,12 @@ async function run() {
     const open = tryouts.findLast((t) => t.open);
     const again = button('Play again', 'ghost');
     scene('end',
-      el('h1', { textContent: 'Good morning.' }),
+      el('h1', { textContent: "That's all of them." }),
       chosen.length && el('p', { className: 'huge', textContent: `You kept ${chosen.filter(([, m]) => m === 'keep').length} of ${chosen.length}. ${data.owner} kept ${chosen.filter(([a]) => a === 'keep').length}. ${same === chosen.length ? 'You agreed on everything.' : `You agreed on ${same}.`}` }),
       el('p', { className: 'review', textContent: 'Somebody already built these. They only needed someone to try them.' }),
       el('div', { className: 'answer' },
         open && el('a', { className: 'btn btn-primary btn-lg', href: open.open, target: '_blank', rel: 'noopener noreferrer', textContent: `Open ${open.name}, live` }),
-        el('a', { className: `btn btn-${open ? 'secondary' : 'primary'} btn-lg`, href: '../wall', textContent: `See all ${data.stars.toLocaleString('en')}` }), again));
+        el('a', { className: `btn btn-${open ? 'secondary' : 'primary'} btn-lg`, href: '../repos', textContent: `See all ${data.stars.toLocaleString('en')}` }), again));
     await choose([{ node: again, value: 1 }]);
   }
 }

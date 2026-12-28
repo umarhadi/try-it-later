@@ -79,7 +79,7 @@ func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 			log.Printf("ending the Night: %v", err)
 		}
 	}()
-	a.saveKits(ctx)
+	a.saveBackups(ctx)
 	if err := a.Refresh(ctx); err != nil {
 		log.Printf("reading the Stars: %v", err) // yesterday's list will do
 	}
@@ -145,7 +145,7 @@ func (a *App) Refresh(ctx context.Context) error {
 	return a.Store.SaveStars(stars)
 }
 
-// tidy finishes what a crash left behind. At the start of a Night it also destroys what the Owner tossed.
+// tidy finishes what a crash left behind. At the start of a Night it also destroys what the Owner discarded.
 func (a *App) tidy(ctx context.Context, night bool) {
 	all, err := a.Store.Tryouts()
 	if err != nil {
@@ -155,28 +155,28 @@ func (a *App) tidy(ctx context.Context, night bool) {
 	for _, t := range all {
 		if t.Ended.IsZero() {
 			t.Ended, t.Outcome, t.Line = time.Now(), brokeUs, "The control plane stopped in the middle of it."
-			a.discard(ctx, &t)
+			a.destroyBench(ctx, &t)
 			if err := a.Store.SaveRun(t); err != nil {
 				log.Printf("tidying %s: %v", t.Repo, err)
 			}
 			continue
 		}
-		crashed := !t.Kit.Started.IsZero() && t.Kit.Ended.IsZero()
+		crashed := !t.Backup.Started.IsZero() && t.Backup.Ended.IsZero()
 		if crashed {
-			t.Kit.Ended, t.Kit.Say = time.Now(), "The control plane stopped in the middle of it."
+			t.Backup.Ended, t.Backup.Say = time.Now(), "The control plane stopped in the middle of it."
 		}
-		if crashed || t.Kit.Bench != "" {
-			if t.Bench != "" && t.Bench == t.Kit.Bench { // the app had already moved in
-				t.Kit.Bench, t.Kit.Say = "", ""
+		if crashed || t.Backup.Bench != "" {
+			if t.Bench != "" && t.Bench == t.Backup.Bench { // the app had already moved in
+				t.Backup.Bench, t.Backup.Say = "", ""
 			}
-			a.discardBuild(ctx, &t)
-			if err := a.Store.SaveBuild(t); err != nil {
+			a.destroyRestored(ctx, &t)
+			if err := a.Store.SaveRestore(t); err != nil {
 				log.Printf("tidying %s: %v", t.Repo, err)
 			}
 		}
-		tossed := night && t.Decision == toss
-		if t.Bench != "" && (tossed || t.Outcome != works) { // a failed one still has a Bench if destroying it went wrong
-			if a.discard(ctx, &t); t.Bench != "" {
+		discarded := night && t.Decision == discard
+		if t.Bench != "" && (discarded || t.Outcome != works) { // a failed one still has a Bench if destroying it went wrong
+			if a.destroyBench(ctx, &t); t.Bench != "" {
 				continue
 			}
 			if err := a.Store.Gone(t.ID); err != nil {
@@ -186,8 +186,8 @@ func (a *App) tidy(ctx context.Context, night bool) {
 	}
 }
 
-// discard destroys a Tryout's Bench. The name stays if that fails, so it is tried again later.
-func (a *App) discard(ctx context.Context, t *Tryout) {
+// destroyBench destroys a Tryout's Bench. The name stays if that fails, so it is tried again later.
+func (a *App) destroyBench(ctx context.Context, t *Tryout) {
 	if t.Bench == "" {
 		return
 	}
@@ -262,9 +262,9 @@ func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, 
 			log.Printf("putting %s to sleep: %v", t.Bench, err)
 		}
 	} else {
-		a.discard(after, &t)
-		if err := os.RemoveAll(a.kit(t.ID)); err != nil {
-			log.Printf("removing a kit: %v", err)
+		a.destroyBench(after, &t)
+		if err := os.RemoveAll(a.backupDir(t.ID)); err != nil {
+			log.Printf("removing a backup: %v", err)
 		}
 	}
 	return t, a.Store.SaveRun(t)
@@ -384,8 +384,8 @@ func (a *App) savePicture(name string, data []byte) error {
 	return os.WriteFile(filepath.Join(dir, name), data, 0o600)
 }
 
-// kit is the folder with what is needed to build a Star again without the agent: the repo as it was, and the two scripts.
-func (a *App) kit(id int64) string { return filepath.Join(a.Dir, "kits", fmt.Sprint(id)) }
+// backupDir is the folder with what is needed to build a Star again without the agent: the repo as it was, and the two scripts.
+func (a *App) backupDir(id int64) string { return filepath.Join(a.Dir, "backups", fmt.Sprint(id)) }
 
 func (a *App) copyOut(ctx context.Context, t Tryout, from, name string) error {
 	out, exit, err := a.Sprites.Exec(ctx, t.Bench, fmt.Sprintf(`[ "$(stat -c %%s %[1]s)" -le %[2]d ] && base64 -w0 %[1]s`, from, maxSource), time.Minute, 2*maxSource)
@@ -399,10 +399,10 @@ func (a *App) copyOut(ctx context.Context, t Tryout, from, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(a.kit(t.ID), 0o700); err != nil {
+	if err := os.MkdirAll(a.backupDir(t.ID), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(a.kit(t.ID), name), data, 0o600)
+	return os.WriteFile(filepath.Join(a.backupDir(t.ID), name), data, 0o600)
 }
 
 // stayAwake keeps the control plane's Sprite from sleeping while nobody has its page open.
