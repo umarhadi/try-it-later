@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/replay/gr8r.css">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
+<script src="/static/replay/listen.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>{{end}}
 
@@ -110,7 +111,7 @@
 <div class="buttons">
   {{if and $.Owner $.Archived (not $.Live)}}<form method="post" action="/restore"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-primary btn-lg">Restore from Box</button></form>{{end}}
   {{if $.Canopen}}<a class="btn btn-primary btn-lg" href="/app?id={{.ID}}">Open it</a>{{end}}
-  {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}">Listen</button>{{end}}
+  {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}" data-voice="/voice/{{.ID}}.mp3">Listen</button>{{end}}
   {{if and $.Owner $.Canopen}}
     {{if .Decision}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value=""><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Undo</button></form>
       {{if eq .Decision "discard"}}<form method="post" action="/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Delete now</button></form>{{end}}

@@ -89,13 +89,9 @@ async function play(t, n, data) {
 
   if (t.accent) stage.style.setProperty('--tint', t.accent);
   const kept = button('Keep'), discarded = button('Discard', 'secondary');
-  const listen = button('Listen', 'ghost');
-  listen.addEventListener('click', () => {
-    const busy = speechSynthesis.speaking;
-    speechSynthesis.cancel();
-    if (!busy) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(t.review), { lang: 'en-US' }));
-  });
-  const answer = el('div', { className: 'answer' }, kept, discarded, listen);
+  const hear = button('Listen', 'ghost');
+  hear.addEventListener('click', () => listen(t.voice, t.review));
+  const answer = el('div', { className: 'answer' }, kept, discarded, hear);
   scene('result app',
     el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` })),
     el('div', { className: 'words' },
@@ -103,7 +99,7 @@ async function play(t, n, data) {
       el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }),
       learned(), answer));
   const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: discarded, value: 'discard', key: 'd' }]);
-  speechSynthesis.cancel();
+  hush();
 
   const past = { keep: 'kept', discard: 'discarded' };
   const on = button(n + 1 < data.tryouts.length ? 'Next' : 'The end');
@@ -160,5 +156,4 @@ async function run() {
     await choose([{ node: again, value: 1 }]);
   }
 }
-addEventListener('pagehide', () => speechSynthesis.cancel());
 run();

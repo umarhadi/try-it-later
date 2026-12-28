@@ -218,6 +218,12 @@ func (s *Store) Tryout(id int64) (Tryout, error) {
 	return all[0], nil
 }
 
+// Public says whether the repo of a Tryout is still a public Star.
+func (s *Store) Public(id int64) (yes bool) {
+	err := s.db.QueryRow(`SELECT repo IN (SELECT repo FROM stars) FROM tryouts WHERE id = ?`, id).Scan(&yes)
+	return err == nil && yes
+}
+
 // Running returns the Tryout that is under way, if there is one.
 func (s *Store) Running() (Tryout, bool, error) {
 	all, err := s.tryouts(`WHERE ended = 0 ORDER BY id DESC LIMIT 1`)

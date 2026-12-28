@@ -161,7 +161,7 @@ func (a *App) check(ctx context.Context, t *Tryout) (string, error) {
 		}
 		if asleep {
 			t.Shot, t.Accent = fmt.Sprintf("%d.png", t.ID), accent(page.PNG)
-			return "", a.savePicture(t.Shot, page.PNG)
+			return "", a.saveFile("shots", t.Shot, page.PNG)
 		}
 	}
 	return "", nil

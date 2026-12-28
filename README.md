@@ -22,7 +22,7 @@ Two kinds of Sprite, and only one of them is trusted.
 2. **Code picks a star** at random from those with a sign of a web app: a Dockerfile, an `index.html`, a `dev` or `start` script.
 3. **Claude Code gets it running.** Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
-5. **If it works, the night is over** and the Sprite sleeps until I open it. If not, that Sprite is destroyed and the next star gets its turn, up to five.
+5. **If it works, the night is over** and the Sprite sleeps until I open it. Deepgram reads the agent's review aloud, so I can listen to it over coffee. If not, that Sprite is destroyed and the next star gets its turn, up to five.
 6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. One click restores it on a new Sprite, by code alone, and checks it as strictly as the first time.
 7. **What fixed one repo is offered to the next.** Up to three repairs from each app that works are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about: "the one for tracking expenses".
 
@@ -30,9 +30,9 @@ Every failure is counted on the dashboard too.
 
 ## Run your own
 
-You need Go, flyctl, a Sprites 2 organization, and two Sprites: `try-it-later`, with Claude Code signed in and allowed to use your GitHub, Box and Pinecone connectors, and `bench-base`, a clean one with Docker, Node and a headless browser, saved as checkpoint `v1`.
+You need Go, flyctl, a Sprites 2 organization, and two Sprites: `try-it-later`, with Claude Code signed in and allowed to use your GitHub, Box, Pinecone and Deepgram connectors, and `bench-base`, a clean one with Docker, Node and a headless browser, saved as checkpoint `v1`.
 
-Pinecone needs an index called `try-it-later` that makes its own embeddings, with the model `llama-text-embed-v2` and the field `text`. Without Box there are no backups, and without Pinecone nothing is learned. The rest works.
+Pinecone needs an index called `try-it-later` that makes its own embeddings, with the model `llama-text-embed-v2` and the field `text`. Without Box there are no backups, without Pinecone nothing is learned, and without Deepgram the browser's own voice reads the reviews. The rest works.
 
 ```bash
 ./deploy.sh YOUR_ORG          # build, copy, make the token, set the timer

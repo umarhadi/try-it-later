@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"time"
 )
@@ -33,6 +34,7 @@ type ReplayItem struct {
 	Shot    string       `json:"shot,omitempty"`
 	Accent  string       `json:"accent,omitempty"`
 	Chose   string       `json:"chose,omitempty"`
+	Voice   string       `json:"voice"`             // the Review, read aloud. It may not be there
 	Learned []string     `json:"learned,omitempty"` // the repos whose fixes the agent was shown
 	Open    string       `json:"open,omitempty"`    // only for an app on show
 }
@@ -72,7 +74,7 @@ func (a *App) Replay() (Replay, error) {
 		length := t.Ended.Sub(t.Started)
 		x := ReplayItem{Repo: t.Repo, Name: t.Name, Date: t.Started.In(home).Format("2 January 2006"), Asked: t.Night == 0,
 			Starred: t.Starred.In(home).Format("2 January 2006"), Waited: t.Waited(),
-			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision, Learned: learnedFrom(hints)}
+			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision, Learned: learnedFrom(hints), Voice: fmt.Sprintf("../voice/%d.mp3", t.ID)}
 		if t.Shot != "" {
 			x.Shot, x.Accent = "../shots/"+t.Shot, t.Accent
 		}

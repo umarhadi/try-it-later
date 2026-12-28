@@ -281,6 +281,7 @@ func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, 
 			log.Printf("saving Lessons: %v", err)
 		}
 	}
+	a.saveVoices(context.WithoutCancel(parent))
 	return t, nil
 }
 
@@ -398,8 +399,8 @@ func task(t Tryout) string {
 	return fmt.Sprintf("Try this one: %s\nIt was starred on %s, %s.", t.Repo, t.Starred.In(home).Format("2 January 2006"), ago(t.Starred, t.Started))
 }
 
-func (a *App) savePicture(name string, data []byte) error {
-	dir := filepath.Join(a.Dir, "shots")
+func (a *App) saveFile(dir, name string, data []byte) error {
+	dir = filepath.Join(a.Dir, dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

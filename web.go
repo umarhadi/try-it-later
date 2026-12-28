@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,7 +68,8 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("GET /tiles", s.repos)
 	mux.HandleFunc("GET /star", s.star)
 	mux.HandleFunc("GET /live", s.live)
-	mux.HandleFunc("GET /shots/{file}", s.shot)
+	mux.HandleFunc("GET /shots/{file}", s.file("shots", ".png"))
+	mux.HandleFunc("GET /voice/{file}", s.file("voice", ".mp3"))
 	mux.HandleFunc("GET /app", s.app)
 	mux.HandleFunc("GET /app/frame", s.app)
 	mux.HandleFunc("GET /replay", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/replay/", http.StatusSeeOther) })
@@ -392,15 +392,18 @@ func (s *Site) live(w http.ResponseWriter, r *http.Request) {
 	s.show(w, r, "live", &View{})
 }
 
-var shotName = regexp.MustCompile(`^[0-9]+\.png$`)
-
-func (s *Site) shot(w http.ResponseWriter, r *http.Request) {
-	if !shotName.MatchString(r.PathValue("file")) {
-		http.NotFound(w, r)
-		return
+// file serves the picture or the voice of a Tryout, which is named after it. A Visitor doesn't get one of a repo that isn't public any more.
+func (s *Site) file(dir, kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		number, ok := strings.CutSuffix(r.PathValue("file"), kind)
+		id, err := strconv.ParseInt(number, 10, 64)
+		if !ok || err != nil || !s.door.isOwner(r) && !s.Store.Public(id) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		http.ServeFile(w, r, filepath.Join(s.Dir, dir, fmt.Sprint(id)+kind))
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeFile(w, r, filepath.Join(s.Dir, "shots", r.PathValue("file")))
 }
 
 func (s *Site) signIn(w http.ResponseWriter, r *http.Request) {
