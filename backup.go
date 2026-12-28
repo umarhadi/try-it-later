@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"mime/multipart"
@@ -287,7 +286,7 @@ type Box struct{ gateway string }
 
 // openBox returns the Tryout's own folder, and makes it if needed. A later Tryout of the same Star never touches an earlier backup.
 func openBox(ctx context.Context, t Tryout) (b Box, folder string, err error) {
-	if b.gateway, err = findGateway("box"); err != nil {
+	if b.gateway, err = findGateway(ctx, "box"); err != nil {
 		return b, "", err
 	}
 	folder = "0"
@@ -366,8 +365,6 @@ type boxTaken string
 func (t boxTaken) Error() string { return "the name is taken by " + string(t) }
 
 func (b Box) do(ctx context.Context, method, path, kind string, body []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, b.gateway+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -375,29 +372,23 @@ func (b Box) do(ctx context.Context, method, path, kind string, body []byte) ([]
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
-	if err != nil || res.StatusCode < 300 {
+	data, err := send(req)
+	var no refusal
+	if !errors.As(err, &no) || no.status != http.StatusConflict {
 		return data, err
 	}
-	if res.StatusCode == http.StatusConflict {
-		var c struct {
-			Info struct{ Conflicts json.RawMessage } `json:"context_info"`
+	var c struct {
+		Info struct{ Conflicts json.RawMessage } `json:"context_info"`
+	}
+	var file struct{ ID string } // one object for a file, a list for a folder
+	var folders []struct{ ID string }
+	if json.Unmarshal(no.body, &c) == nil {
+		if json.Unmarshal(c.Info.Conflicts, &file) == nil && file.ID != "" {
+			return nil, boxTaken(file.ID)
 		}
-		var file struct{ ID string } // one object for a file, a list for a folder
-		var folders []struct{ ID string }
-		if json.Unmarshal(data, &c) == nil {
-			if json.Unmarshal(c.Info.Conflicts, &file) == nil && file.ID != "" {
-				return nil, boxTaken(file.ID)
-			}
-			if json.Unmarshal(c.Info.Conflicts, &folders) == nil && len(folders) > 0 {
-				return nil, boxTaken(folders[0].ID)
-			}
+		if json.Unmarshal(c.Info.Conflicts, &folders) == nil && len(folders) > 0 {
+			return nil, boxTaken(folders[0].ID)
 		}
 	}
-	return nil, fmt.Errorf("Box answered %d to %s %s: %s", res.StatusCode, method, path, clip(string(data), 300))
+	return nil, err
 }

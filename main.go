@@ -128,7 +128,7 @@ func readStars(ctx context.Context, known map[string]Star) ([]Star, error) {
 	g := &GitHub{Base: "https://api.github.com", Token: os.Getenv("GITHUB_TOKEN"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 	if g.Token == "" {
 		var err error
-		if g.Base, err = findGateway("github"); err != nil {
+		if g.Base, err = findGateway(ctx, "github"); err != nil {
 			return nil, err
 		}
 	}

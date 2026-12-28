@@ -33,7 +33,8 @@ type ReplayItem struct {
 	Shot    string       `json:"shot,omitempty"`
 	Accent  string       `json:"accent,omitempty"`
 	Chose   string       `json:"chose,omitempty"`
-	Open    string       `json:"open,omitempty"` // only for an app on show
+	Learned []string     `json:"learned,omitempty"` // the repos whose fixes the agent was shown
+	Open    string       `json:"open,omitempty"`    // only for an app on show
 }
 
 type ReplayStep struct {
@@ -43,7 +44,7 @@ type ReplayStep struct {
 
 // Replayable returns the last few Tryouts that the Owner published, oldest first.
 func (s *Store) Replayable() ([]Tryout, error) {
-	all, err := s.tryouts(`WHERE published = 1 AND ended > 0 AND (outcome IN (?, ?) OR outcome = ? AND decision != '') ORDER BY id DESC LIMIT ?`, failed, needsSecret, works, maxReplay)
+	all, err := s.tryouts(`WHERE published = 1 AND ended > 0 AND repo IN (SELECT repo FROM stars) AND (outcome IN (?, ?) OR outcome = ? AND decision != '') ORDER BY id DESC LIMIT ?`, failed, needsSecret, works, maxReplay)
 	slices.Reverse(all)
 	return all, err
 }
@@ -64,10 +65,14 @@ func (a *App) Replay() (Replay, error) {
 		if err != nil {
 			return out, err
 		}
+		hints, err := a.Store.Hints(t.ID)
+		if err != nil {
+			return out, err
+		}
 		length := t.Ended.Sub(t.Started)
 		x := ReplayItem{Repo: t.Repo, Name: t.Name, Date: t.Started.In(home).Format("2 January 2006"), Asked: t.Night == 0,
 			Starred: t.Starred.In(home).Format("2 January 2006"), Waited: t.Waited(),
-			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision}
+			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision, Learned: learnedFrom(hints)}
 		if t.Shot != "" {
 			x.Shot, x.Accent = "../shots/"+t.Shot, t.Accent
 		}

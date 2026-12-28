@@ -8,8 +8,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -27,30 +25,6 @@ type Star struct {
 type GitHub struct {
 	Base, Token string
 	HTTP        *http.Client
-}
-
-// findGateway asks the Sprite where a connector lives.
-func findGateway(provider string) (string, error) {
-	if u := os.Getenv(strings.ToUpper(provider) + "_GATEWAY"); u != "" {
-		return strings.TrimRight(u, "/"), nil
-	}
-	out, err := exec.Command("sprite-env", "connectors", "find", provider).Output()
-	if err != nil {
-		return "", fmt.Errorf("looking for the %s connector: %w", provider, err)
-	}
-	var found struct {
-		Match     string
-		Connector struct {
-			URL string `json:"gateway_base_url"`
-		}
-	}
-	if err := json.Unmarshal(out, &found); err != nil {
-		return "", err
-	}
-	if found.Match != "connected" || found.Connector.URL == "" {
-		return "", fmt.Errorf("the %s connector is %q for this Sprite", provider, found.Match)
-	}
-	return strings.TrimRight(found.Connector.URL, "/"), nil
 }
 
 func (g *GitHub) get(ctx context.Context, path, accept string, out any) error {

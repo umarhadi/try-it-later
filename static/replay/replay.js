@@ -76,10 +76,11 @@ async function play(t, n, data) {
   }
   if (!skipped) await wait(700);
 
+  const learned = () => t.learned && el('p', { className: 'quiet', textContent: `The agent was shown what had fixed a similar problem in ${t.learned.join(' and ')}.` });
   if (t.outcome !== 'works') {
     const on = button('Next');
     scene('result', el('p', { className: `badge ${t.outcome === 'failed' ? 'red' : 'amber'}`, textContent: t.outcome === 'failed' ? "Didn't run" : 'Needs an account or key' }),
-      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.line }),
+      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.line }), learned(),
       el('p', { className: 'quiet', textContent: t.asked ? 'An honest answer is worth having too.' : 'Its computer has been deleted. The agent goes on to the next repo.' }), on);
     on.focus({ preventScroll: true });
     await choose([{ node: on, value: 1 }]);
@@ -99,7 +100,8 @@ async function play(t, n, data) {
     el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` })),
     el('div', { className: 'words' },
       el('p', { className: 'quiet', textContent: `Starred ${many(t.waited, 'day')} before it was tried. It took the agent ${t.took}.` }),
-      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }), answer));
+      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }),
+      learned(), answer));
   const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: discarded, value: 'discard', key: 'd' }]);
   speechSynthesis.cancel();
 

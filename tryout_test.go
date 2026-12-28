@@ -31,7 +31,8 @@ type fly struct {
 	slept   bool
 	broken  string // a path ending that answers 500
 	files   map[string][]byte
-	setup   int // how setup.sh ends when a backup is built
+	build   string // what npm run build prints when it fails. It exits with 0, because the agent pipes it through tail
+	setup   int    // how setup.sh ends when a backup is built
 }
 
 func picture(colours ...color.Color) []byte {
@@ -96,6 +97,8 @@ func newFly(t *testing.T) *fly {
 			out = base64.StdEncoding.EncodeToString([]byte("a file"))
 		case strings.Contains(command, "git clone"):
 			out = commit + "\n"
+		case command == "npm run build" && f.build != "":
+			out = f.build
 		case command == "bash /home/sprite/setup.sh" && f.setup != 0:
 			out, exit = "a package is gone\n", f.setup
 		}

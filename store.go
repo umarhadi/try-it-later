@@ -50,6 +50,12 @@ type Lesson struct {
 	Fix     string `json:"fix"`
 }
 
+// Hint is a Lesson from another Star that the agent was shown during a Tryout.
+type Hint struct {
+	Repo string
+	Lesson
+}
+
 // Step is one thing that happened during a Tryout. Cmd and Out are for the Owner only.
 type Step struct {
 	N              int
@@ -75,7 +81,8 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
   bench TEXT DEFAULT '', url TEXT DEFAULT '', shot TEXT DEFAULT '', accent TEXT DEFAULT '', decision TEXT DEFAULT '', decided INTEGER DEFAULT 0,
   published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
-CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');`
+CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS hints(tryout INTEGER, repo TEXT, problem TEXT, fix TEXT, PRIMARY KEY(tryout, problem));`
 
 // openStore opens the one file that the dashboard and a Night share, each from its own process.
 func openStore(path string) (*Store, error) {
@@ -346,6 +353,34 @@ func (s *Store) Steps(tryout int64) ([]Step, error) {
 		}
 		x.Started, x.Ended = at(started), at(ended)
 		all = append(all, x)
+	}
+	return all, rows.Err()
+}
+
+// AddHint says whether the agent sees this one for the first time in this Tryout.
+func (s *Store) AddHint(tryout int64, h Hint) (isNew bool, err error) {
+	r, err := s.db.Exec(`INSERT OR IGNORE INTO hints VALUES(?,?,?,?)`, tryout, h.Repo, h.Problem, h.Fix)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// Hints leaves out a repo that isn't a public Star any more.
+func (s *Store) Hints(tryout int64) ([]Hint, error) {
+	rows, err := s.db.Query(`SELECT repo, problem, fix FROM hints WHERE tryout=? AND repo IN (SELECT repo FROM stars) ORDER BY rowid`, tryout)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Hint
+	for rows.Next() {
+		var h Hint
+		if err := rows.Scan(&h.Repo, &h.Problem, &h.Fix); err != nil {
+			return nil, err
+		}
+		all = append(all, h)
 	}
 	return all, rows.Err()
 }

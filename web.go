@@ -79,6 +79,7 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("POST /signin", s.signIn)
 	mux.HandleFunc("GET /today", s.owner(s.today))
 	mux.HandleFunc("GET /steps", s.owner(s.steps))
+	mux.HandleFunc("GET /similar", s.owner(s.similar))
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
 		"/try":     s.try, "/night": s.night, "/stop": s.stop,
@@ -136,6 +137,9 @@ type View struct {
 	Star     *Star
 	T        *Tryout
 	Steps    []Step
+	Learned  []string // the repos whose Lessons the agent was shown
+	Hints    []Hint
+	Similar  []Star
 	Canopen  bool // the app is there, and this person may open it
 	Archived bool // it lives on in Box only
 	Restored bool // it was restored from there
@@ -255,9 +259,13 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 	}
 	v := &View{Ledger: ledger, Kept: r.FormValue("kept") != "", Find: clip(r.FormValue("find"), 80)}
 	find := strings.ToLower(v.Find)
+	public := map[string]bool{}
+	for _, x := range stars {
+		public[x.Repo] = true
+	}
 	if !v.Kept && find == "" {
 		for _, t := range all {
-			if last := latest[t.Repo]; t.Outcome == works && last.ID == t.ID && t.Decision != discard && len(v.Alive) < 8 {
+			if last := latest[t.Repo]; public[t.Repo] && t.Outcome == works && last.ID == t.ID && t.Decision != discard && len(v.Alive) < 8 {
 				v.Alive = append(v.Alive, Tile{Star: Star{Repo: t.Repo}, T: last})
 			}
 		}
@@ -321,10 +329,16 @@ func (s *Site) fillStar(r *http.Request, v *View, repo string) error {
 // fill loads what this person may see of a Tryout.
 func (s *Site) fill(r *http.Request, v *View, t *Tryout) error {
 	v.T = t
+	hints, err := s.Store.Hints(t.ID)
+	if err != nil {
+		return err
+	}
+	v.Learned = learnedFrom(hints)
 	if !s.door.isOwner(r) {
 		v.Archived, v.Restored = t.Archived(), t.Bench != "" && t.Backup.Worked()
 		forVisitor(t)
 	} else {
+		v.Hints = hints
 		s.stillThere(r.Context(), t)
 		v.Archived, v.Restored = t.Archived(), t.Bench != "" && t.Backup.Worked()
 		steps, err := s.Store.Steps(t.ID)
@@ -397,6 +411,26 @@ func (s *Site) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/today", http.StatusSeeOther)
+}
+
+// similar finds Stars by what they are about. Only for the Owner, because it spends Pinecone usage.
+func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
+	v := &View{}
+	hits, err := search(r.Context(), starsSpace, clip(r.FormValue("find"), 80), 10)
+	if err != nil {
+		log.Printf("searching by meaning: %v", err) // the plain results are on the page already
+	}
+	stars, err := s.Store.Stars()
+	if err != nil {
+		s.oops(w, err)
+		return
+	}
+	for _, h := range hits { // Pinecone may still have a Star that was removed or made private
+		if i := slices.IndexFunc(stars, func(x Star) bool { return x.Repo == h.Fields.Repo }); i >= 0 && h.Score >= related && len(v.Similar) < 5 {
+			v.Similar = append(v.Similar, stars[i])
+		}
+	}
+	s.show(w, r, "similar", v)
 }
 
 // today shows one Tryout: the oldest that works and hasn't been decided, or else the newest.

@@ -72,7 +72,8 @@
 </div></section>{{end}}{{if .Years}}<p class="faint">Each square is one repo, by the year I starred it. Pick one to see what happened. Grey ones haven't been tried yet.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
 {{- range .Tiles}}<a href="/repos?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if .Shot}} shot{{end}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{with .T}}{{with .Shot}}<img src="/shots/{{.}}" alt="" loading="lazy">{{end}}{{end}}</a>{{end -}}
-</div></section>{{else}}<p class="faint">{{if .Kept}}No kept apps yet.{{else}}Nothing found.{{end}}</p>{{end}}</div>{{end}}
+</div></section>{{else}}<p class="faint">{{if .Kept}}No kept apps yet.{{else}}Nothing found with those words.{{end}}</p>{{end}}
+{{if and .Owner .Find (not .Kept)}}<div hx-get="/similar?find={{urlquery .Find}}" hx-trigger="load delay:400ms"></div>{{end}}</div>{{end}}
 
 {{define "star"}}{{with .Star}}<div class="card">
   {{with $.T}}{{if .Shot}}<img class="big" src="/shots/{{.Shot}}" alt="What {{.Name}} looks like">{{end}}
@@ -86,8 +87,14 @@
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
 </div>{{end}}{{end}}
 
+{{define "similar"}}{{if .Similar}}<section class="more"><h2>Similar repos</h2><ul>
+{{- range .Similar}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a> {{.Description}}</li>{{end -}}
+</ul></section>{{end}}{{end}}
+
 {{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
-{{define "session"}}{{if .Steps}}<details class="session"><summary>What the agent did, step by step</summary>{{template "steps" .}}</details>{{end}}{{end}}
+{{define "session"}}{{if .Learned}}<p class="faint">The agent was shown what had fixed a similar problem in {{range $i, $repo := .Learned}}{{if $i}} and {{end}}{{$repo}}{{end}}.</p>{{end}}
+{{if .Hints}}<details class="session"><summary>What it was shown</summary><ul>{{range .Hints}}<li>{{.Problem}} <b>{{.Fix}}</b></li>{{end}}</ul></details>{{end}}
+{{if .Steps}}<details class="session"><summary>What the agent did, step by step</summary>{{template "steps" .}}</details>{{end}}{{end}}
 
 {{define "steps"}}<ol class="steps">{{range .Steps}}<li class="{{if .Ended.IsZero}}busy{{else if .Exit}}bad{{end}}">
   <p>{{.Say}}{{if not .Ended.IsZero}} <time>{{clock (.Ended.Sub .Started)}}</time>{{end}}</p>

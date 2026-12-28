@@ -142,7 +142,13 @@ func (a *App) Refresh(ctx context.Context) error {
 	if len(stars) == 0 {
 		return errors.New("GitHub returned no Stars")
 	}
-	return a.Store.SaveStars(stars)
+	if err := a.Store.SaveStars(stars); err != nil {
+		return err
+	}
+	if err := indexStars(ctx, stars); err != nil {
+		log.Printf("indexing the Stars: %v", err) // plain search still works
+	}
+	return nil
 }
 
 // tidy finishes what a crash left behind. At the start of a Night it also destroys what the Owner discarded.
@@ -267,10 +273,19 @@ func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, 
 			log.Printf("removing a backup: %v", err)
 		}
 	}
-	return t, a.Store.SaveRun(t)
+	if err := a.Store.SaveRun(t); err != nil {
+		return t, err
+	}
+	if t.Outcome == works {
+		if err := saveLessons(after, t); err != nil {
+			log.Printf("saving Lessons: %v", err)
+		}
+	}
+	return t, nil
 }
 
 func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, line string, err error) {
+	go search(ctx, lessonsSpace, t.Repo, 1) // wakes Pinecone, whose first answer after a rest takes 15 seconds
 	done := step("Getting a clean computer", "")
 	t.Bench = benchName(t.Repo) // written down before it exists, so a crash can't leave it behind
 	if err := a.Store.SaveRun(*t); err != nil {
@@ -298,7 +313,7 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 
 	limited, cancel := context.WithTimeoutCause(ctx, maxTime-time.Since(t.Started), errTime)
 	defer cancel()
-	tooMany := false
+	tooMany, misses := false, 0
 	answer, err := a.Model(limited, task(*t), func(say, command string, seconds int) string {
 		if t.Commands >= maxCommands {
 			tooMany = true
@@ -317,8 +332,15 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 			done(out+"\n"+err.Error(), 1)
 			return out + "\n[the Bench didn't finish this command: " + err.Error() + "]"
 		}
-		done(out, exit)
-		return fmt.Sprintf("%s\n[exit %d]", out, exit)
+		note := ""
+		if misses < 2 { // whatever the exit code, because the agent often ends with "| tail" or "; echo $?"
+			if note, err = a.recall(limited, *t, out); err != nil {
+				log.Printf("looking for Lessons: %v", err)
+				misses++ // an outage must not use up the Tryout's time
+			}
+		}
+		done(out+note, exit)
+		return fmt.Sprintf("%s\n[exit %d]%s", out, exit, note)
 	})
 	switch {
 	case errors.Is(context.Cause(limited), errTime):
