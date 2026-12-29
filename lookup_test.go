@@ -158,7 +158,9 @@ func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
 func TestTheOwnerReadsTheStarsAgain(t *testing.T) {
 	a := newApp(t, newFly(t), says(claimsWorks), star("old/app"))
 	var down error
-	a.Stars = func(context.Context, string) ([]Star, error) { return []Star{star("new/app"), {Repo: "new/list"}}, down }
+	a.Stars = func(context.Context, string) ([]Star, error) {
+		return []Star{star("new/app"), {Repo: "new/list"}}, down
+	}
 	b := newBrowser(t, a)
 	if w := b.send("POST", "/refresh", nil); w.Code != 403 {
 		t.Fatalf("a Visitor got %d", w.Code)
