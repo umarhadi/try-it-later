@@ -35,8 +35,8 @@ type App struct {
 	Store    *Store
 	Sprites  *Sprites
 	Model    Model
-	Stars    func(ctx context.Context, who string, known map[string]Star) ([]Star, error) // see GitHub.Scan
-	Web      *http.Client                                                                 // for visiting apps
+	Stars    func(ctx context.Context, who string) ([]Star, error) // see GitHub.Scan
+	Web      *http.Client                                          // for visiting apps
 	Patience Patience
 	boxing   sync.Mutex // one upload at a time, so a second Keep doesn't repeat the first
 }
@@ -151,15 +151,7 @@ func (a *App) Try(ctx context.Context, repo, from string, ready func()) (t Tryou
 
 // Refresh reads the Owner's Stars again.
 func (a *App) Refresh(ctx context.Context) error {
-	old, err := a.Store.Stars()
-	if err != nil {
-		return err
-	}
-	known := map[string]Star{}
-	for _, s := range old {
-		known[s.Repo] = s
-	}
-	stars, err := a.Stars(ctx, "", known)
+	stars, err := a.Stars(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -383,6 +375,9 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 		t.Lessons = append(t.Lessons, Lesson{clip(l.Problem, 300), clip(l.Fix, 500)})
 	}
 	line = clip(answer.Line, 200)
+	if t.Kind = answer.Kind; t.Kind == "" {
+		t.Kind = web
+	}
 	switch answer.Claim {
 	case needsSecret, failed:
 		return answer.Claim, line, nil
@@ -392,8 +387,16 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 	}
 
 	done = step("Opening the page, putting it to sleep, and opening it again", "")
-	why := "it gave no port"
-	if t.Port > 0 && t.Port < 65536 {
+	why := ""
+	if t.Kind != web {
+		if why, err = a.setDemo(ctx, t, answer.Examples); err != nil {
+			return "", "", err
+		}
+	}
+	if why == "" && (t.Port <= 0 || t.Port > 65535) {
+		why = "it gave no port"
+	}
+	if why == "" {
 		checking, cancel := context.WithTimeout(ctx, maxCheck)
 		defer cancel()
 		if why, err = a.check(checking, t); err != nil {

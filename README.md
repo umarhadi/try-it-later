@@ -2,9 +2,9 @@
 
 I have starred 865 GitHub repos and tried almost none of them. This agent tries them for me.
 
-Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is a live app to keep or discard. Nothing was installed on my laptop.
+Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is something live to keep or discard. Nothing was installed on my laptop.
 
-Somebody already built these apps. They only needed someone to try them.
+Somebody already built these things. They only needed someone to try them.
 
 **Being built for [Hack-mas 2026](https://fly.io/hackmas/), so expect rough edges.** The code and its tests are here. It had its first real night on 28 December. It stopped at an app whose only page was a setup screen asking for a GitHub registration, and called that a success. The agent is now told that such a page doesn't count.
 
@@ -19,7 +19,7 @@ Two kinds of Sprite, and only one of them is trusted.
 | Holds | The connectors, the Claude login, a token that only works on `bench-` Sprites | Nothing worth stealing |
 
 1. **A timer wakes the control plane** at 01:00. Stars are read through the GitHub connector, so there is no GitHub key on the Sprite. Private repos are dropped before anything is stored.
-2. **Code picks a star** at random from those with a sign of a web app: a Dockerfile, an `index.html`, a `dev` or `start` script.
+2. **Code picks a star** at random from those with files that could run: a web app, a command line tool or a library. Lists, courses, plugins, phone apps and whatever needs a graphics card are left out.
 3. **Claude Code gets it running.** Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. Deepgram reads the agent's review aloud, so I can listen to it over coffee. If not, that Sprite is destroyed and the next star gets its turn, up to five.
@@ -27,6 +27,17 @@ Two kinds of Sprite, and only one of them is trusted.
 7. **What fixed one repo is offered to the next.** Up to three repairs from each app that works are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about: "the one for tracking expenses".
 
 Every failure is counted on the dashboard too.
+
+**What there is to open** depends on what the repo is. The agent decides that after reading it.
+
+| | What I open | What code checks first |
+|---|---|---|
+| Web app | The app | |
+| Command line tool | A terminal in the browser, with the first example already run and others to copy | The first example ends without an error and prints something. A tool that fills the screen has to stay open |
+| Library | One example from its docs that I can edit and run, next to what it gives | The example ends without an error, and prints something or makes a file |
+| Library that draws on web pages | Its own examples, or a small page the agent made with it | |
+
+For all four, code opens the page before and after a sleep. The terminal and the code page are for me only, since anyone who opens them can run anything on that Sprite. They hold no secrets, but their address is only hard to guess, not locked.
 
 **Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. Visitors only look. Signed in, I can also have the agent try one of them. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
 
@@ -52,10 +63,11 @@ go run . serve                                  # the dashboard, on localhost:80
 ## What it can't do
 
 - "Works" means that the page opens and shows something. It doesn't mean that every button does.
-- Only web apps. No phone apps, libraries or command line tools.
+- A tool that passes has done one example. A library's example was picked by the agent, not by its authors.
+- No phone or desktop apps, nothing over 100 MB, and nothing that needs a graphics card.
 - Nothing that needs a real account or API key. It says so and moves on.
 - A Bench can reach GitHub and package registries, because the apps need them. That is why it holds nothing worth stealing.
 
 ## Licence
 
-[MIT](LICENSE). The colours, buttons and badges come from [gr8r-studio](https://github.com/gr8rstudio/gr8r-studio), also MIT. The apps belong to their authors, and every star links to its repo.
+[MIT](LICENSE). The colours, buttons and badges come from [gr8r-studio](https://github.com/gr8rstudio/gr8r-studio), also MIT. The terminal is [ttyd](https://github.com/tsl0922/ttyd), MIT too. The apps belong to their authors, and every star links to its repo.

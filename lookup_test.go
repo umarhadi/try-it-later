@@ -14,7 +14,7 @@ func TestAVisitorLooksSomebodyUp(t *testing.T) {
 	a := newApp(t, newFly(t), says(claimsWorks), star("mine/app"))
 	asked := 0
 	down := true
-	a.Stars = func(_ context.Context, who string, _ map[string]Star) ([]Star, error) {
+	a.Stars = func(_ context.Context, who string) ([]Star, error) {
 		asked++
 		switch who {
 		case "fan":
@@ -50,7 +50,7 @@ func TestAVisitorLooksSomebodyUp(t *testing.T) {
 	sees("/user/stars?name=Fan", "GitHub didn")
 	down = false // so a failure isn't remembered
 	for range 3 {
-		sees("/user/stars?name=Fan", "has starred 2 public repos since 2 March 2019", "<b>1</b> of them", "b/app, could be tried", "&lt;script&gt;")
+		sees("/user/stars?name=Fan", "has starred 2 public repos since 2 March 2019", "<b>1</b> of them", "Web apps: 1, Command line tools: 0", "b/app, Web app, could be tried", "&lt;script&gt;")
 	}
 	if asked != 2 {
 		t.Fatalf("asked GitHub %d times", asked)
@@ -87,7 +87,7 @@ func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
 		return says(claimsWorks)(ctx, task, hands)
 	}
 	a := newApp(t, newFly(t), model, star("mine/app"))
-	a.Stars = func(context.Context, string, map[string]Star) ([]Star, error) {
+	a.Stars = func(context.Context, string) ([]Star, error) {
 		return []Star{{Repo: "b/app", RunsWith: "Dockerfile", Starred: time.Now().AddDate(-3, 0, 0)}, {Repo: "b/lib", Starred: time.Now().AddDate(-4, 0, 0)}}, nil
 	}
 	b := newBrowser(t, a)

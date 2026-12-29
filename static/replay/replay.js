@@ -11,6 +11,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 const many = (n, what) => `${n.toLocaleString('en')} ${what}${n === 1 ? '' : 's'}`;
+const kinds = { web: 'Web app', cli: 'Command line tool', library: 'Library' };
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
 const wait = (ms) => new Promise((ok) => setTimeout(ok, calm ? Math.min(ms, 150) : ms));
 
@@ -39,7 +40,7 @@ async function play(t, n, data) {
   const count = el('b', { textContent: '0' });
   const next = button('Watch the agent try it');
   scene('waited',
-    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in a nightly run'}` }),
+    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in a nightly run'}. ${kinds[t.kind]}.` }),
     el('h1', { textContent: t.repo.split('/')[1] }),
     el('p', { className: 'huge' }, 'Starred ', t.starred, '. Tried ', count, ' ', t.waited === 1 ? 'day' : 'days', ' later.'),
     next);

@@ -37,6 +37,8 @@
   {{if not .Restore}}<form method="post" action="/stop"><input type="hidden" name="back" value="/repos"><button class="btn btn-secondary">Stop</button></form>{{end}}{{end}}
 </aside>{{end}}{{end}}
 
+{{define "kind"}}{{with .Kind}}<span class="badge">{{kind .}}</span>{{end}}{{end}}
+
 {{define "badge"}}<span class="badge {{tone .Outcome}}">{{label .Outcome}}</span>{{end}}
 
 {{define "waited"}}{{if .From}}{{.From}} starred it {{ago .Starred}}.{{else}}Starred {{ago .Starred}}.{{end}}{{end}}
@@ -46,7 +48,7 @@
 {{define "repos"}}{{template "top" .}}
 <header class="intro">
   {{if .Kept}}<h1>Kept apps</h1><p>The apps I decided to keep. They sleep until someone opens them.</p>
-  {{else}}<h1>{{.Stars}} GitHub repos I starred to try later.</h1><p>Every night an AI agent installs a few of them, each on a clean cloud computer, until one works. In the morning I open the app, and keep it or discard it.</p>
+  {{else}}<h1>{{.Stars}} GitHub repos I starred to try later.</h1><p>Every night an AI agent installs a few of them, each on a clean cloud computer, until one works. In the morning I open it, and keep it or discard it.</p>
   {{with .Ledger}}{{if .Tryouts}}<dl class="ledger">
     <div><dt>{{if eq .Nights 1}}Nightly run{{else}}Nightly runs{{end}}{{if .ByHand}} ({{.ByHand}} started by hand){{end}}</dt><dd>{{.Nights}}</dd></div>
     <div><dt>Repos tried</dt><dd>{{.Tryouts}}</dd></div>
@@ -57,9 +59,11 @@
     <div><dt>Apps kept</dt><dd>{{.Kept}}</dd></div>
     <div><dt>Typical time</dt><dd>{{took .Median}}</dd></div>
   </dl>{{end}}{{end}}{{end}}
+  <nav class="kinds" aria-label="Kind of repo"><a href="/repos{{if .Kept}}?kept=1{{end}}"{{if not .Kind}} aria-current="true"{{end}}>All</a>
+    {{- range list "web" "cli" "library"}}<a href="/repos?kind={{.}}{{if $.Kept}}&amp;kept=1{{end}}"{{if eq . $.Kind}} aria-current="true"{{end}}>{{kinds .}}</a>{{end}}</nav>
   <div class="tools">
     <input class="input input-lg" type="search" name="find" value="{{.Find}}" placeholder="Search, like chat or budget" aria-label="Search the repos"
-      hx-get="/tiles{{if .Kept}}?kept=1{{end}}" hx-trigger="input changed delay:250ms, search" hx-target="#tiles" hx-swap="outerHTML">
+      hx-get="/tiles?kind={{.Kind}}{{if .Kept}}&amp;kept=1{{end}}" hx-trigger="input changed delay:250ms, search" hx-target="#tiles" hx-swap="outerHTML">
     {{if and .Owner (not .Live) (not .Kept)}}<form method="post" action="/night"><button class="btn btn-primary btn-lg">Start a run now</button></form>{{end}}
   </div>
 </header>
@@ -74,17 +78,17 @@
 </div></section>{{end}}{{if .Years}}<p class="faint">Each square is one repo, by the year I starred it. Pick one to see what happened. Grey ones haven't been tried yet.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
 {{- range .Tiles}}<a href="/repos?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if .Shot}} shot{{end}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{with .T}}{{with .Shot}}<img src="/shots/{{.}}" alt="" loading="lazy">{{end}}{{end}}</a>{{end -}}
-</div></section>{{else}}<p class="faint">{{if .Kept}}No kept apps yet.{{else}}Nothing found with those words.{{end}}</p>{{end}}
+</div></section>{{else}}<p class="faint">{{if .Kept}}No kept apps yet.{{else}}Nothing found.{{end}}</p>{{end}}
 {{if and .Owner .Find (not .Kept)}}<div hx-get="/similar?find={{urlquery .Find}}" hx-trigger="load delay:400ms"></div>{{end}}</div>{{end}}
 
 {{define "star"}}{{with .Star}}<div class="card">
   {{with $.T}}{{if .Shot}}<img class="big" src="/shots/{{.Shot}}" alt="What {{.Name}} looks like">{{end}}
-  <h2>{{.Name}} {{template "badge" .}}</h2>
+  <h2>{{.Name}} {{template "badge" .}} {{template "kind" .}}</h2>
   <p class="faint">{{template "waited" .}} {{if .Ended.IsZero}}Being tried now.{{else}}Tried {{day .Started}} in {{took (.Ended.Sub .Started)}}.{{end}}</p>
   {{if .Review}}<p>{{.Review}}</p>{{else}}<p>{{.Line}}</p>{{end}}
   {{template "buttons" $}}
-  {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{end}}</p>
-  {{if not .RunsWith}}<p class="faint">It doesn't look like a web app, so there would be nothing to open.</p>
+  {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{with .Kind}} It looks like a {{if eq . "web"}}web app{{else if eq . "cli"}}command line tool{{else}}library{{end}}.{{end}}{{end}}</p>
+  {{if not .RunsWith}}<p class="faint">It doesn't look like something the agent could run and show here.</p>
   {{else if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="from" value="{{.From}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
   {{if and $.Owner $.Live (eq $.Live.Repo .Repo) (not $.Live.Restore)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
@@ -112,10 +116,10 @@
 
 {{define "stars"}}<div id="tiles">{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
 {{- if .Years}}<p>{{if .Cut}}These are the newest {{many .Stars "public repo"}} that <a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> starred, going back to {{date .Since}}.
-{{- else}}<a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> has starred {{many .Stars "public repo"}} since {{date .Since}}.{{end}} <b>{{.Fits}}</b> of them look like a web app the agent could try.</p>
+{{- else}}<a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> has starred {{many .Stars "public repo"}} since {{date .Since}}.{{end}} <b>{{.Fits}}</b> of them look like something the agent could try.{{if .Fits}} {{range $i, $kind := list "web" "cli" "library"}}{{if $i}}, {{end}}{{kinds $kind}}: {{index $.PerKind $kind}}{{end}}.{{end}}</p>
 <p class="faint">Each square is one repo, by the year it was starred. The coloured ones could be tried. Pick one to {{if .Owner}}try it{{else}}see it on GitHub{{end}}.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
-{{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{if .RunsWith}}, could be tried{{end}}"{{if $.Owner}} hx-get="/star?repo={{.Repo}}&from={{$.Who}}" hx-target="#panel" hx-swap="innerHTML show:window:none"{{end}}></a>{{end -}}
+{{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{with .Kind}}, {{kind .}}, could be tried{{end}}"{{if $.Owner}} hx-get="/star?repo={{.Repo}}&from={{$.Who}}" hx-target="#panel" hx-swap="innerHTML show:window:none"{{end}}></a>{{end -}}
 </div></section>{{end}}</div>{{end}}
 
 {{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
@@ -136,7 +140,7 @@
 {{if and $.Owner $.Archived .Backup.Failed}}<p class="say" role="alert">It couldn't be restored. {{.Backup.Say}}</p>{{end}}
 <div class="buttons">
   {{if and $.Owner $.Archived (not $.Live)}}<form method="post" action="/restore"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-primary btn-lg">Restore from Box</button></form>{{end}}
-  {{if $.Canopen}}<a class="btn btn-primary btn-lg" href="/app?id={{.ID}}">Open it</a>{{end}}
+  {{if $.Canopen}}<a class="btn btn-primary btn-lg" href="/app?id={{.ID}}">{{if not .Examples}}Open it{{else if eq .Kind "cli"}}Open the terminal{{else}}Open the example{{end}}</a>{{end}}
   {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}" data-voice="/voice/{{.ID}}.mp3">Listen</button>{{end}}
   {{if and $.Owner $.Canopen}}
     {{if .Decision}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value=""><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Undo</button></form>
@@ -148,7 +152,7 @@
 </div>
 {{if and $.Owner (not .Ended.IsZero)}}{{if not .From}}<div class="visitors">
   {{if or .Published (eq .Outcome "failed") (eq .Outcome "needs-secret") .Decision}}{{if ne .Outcome "broke-us"}}<form method="post" action="/publish"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .Published}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .Published}}Remove from the replay{{else}}Add to the replay{{end}}</button></form>{{end}}{{end}}
-  {{if and $.Canopen (eq .Decision "keep")}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Hide it from visitors{{else}}Let visitors open it{{end}}</button></form>{{end}}
+  {{if and $.Canopen (eq .Decision "keep") (not .CanRunAnything)}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Hide it from visitors{{else}}Let visitors open it{{end}}</button></form>{{end}}
 </div>{{end}}
 {{if and $.Canopen (eq .Decision "keep")}}{{if .Backup.Saved.IsZero}}<p class="faint">A backup is being saved to Box. If that fails, the next nightly run tries again.</p>
 {{else}}<details class="session"><summary>Archive to Box</summary><p>This deletes the computer it runs on. Anything you saved inside the app is lost. The app itself can be restored from its backup in Box.</p>
@@ -164,6 +168,7 @@
   <div class="words">
     {{if .Decision}}<p class="done">{{if $.Archived}}Archived.{{else if eq .Decision "keep"}}Kept.{{else}}Discarded. It is deleted at the start of the next nightly run.{{end}}</p>{{end}}
     <h1>{{.Name}}</h1>
+    {{if .Kind}}<p>{{template "kind" .}}</p>{{end}}
     <p class="wait">{{with .From}}{{.}} starred it{{else}}Starred{{end}} {{many .Waited "day"}} before it was tried. It took the agent {{took (.Ended.Sub .Started)}}.</p>
     <p class="review">{{.Review}}</p>
     {{template "buttons" $}}
@@ -184,7 +189,10 @@
   {{if $.Canopen}}<button class="btn btn-secondary" hx-get="/app/frame?id={{.ID}}" hx-target="#app">Reload</button>
   <a class="btn btn-secondary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">New tab</a>{{end}}
 </header>
-{{if $.Canopen}}<div id="app" hx-get="/app/frame?id={{.ID}}" hx-trigger="load"><p class="wake" role="status"><span class="pulse"></span> Waking {{.Name}}. It was asleep, so this can take 20 seconds.</p></div>
+{{if $.Canopen}}{{if and (eq .Kind "cli") .Examples}}<section class="examples"><h2>Try these</h2><ul>
+{{- range .Examples}}<li><p>{{.Say}}</p><code>{{.Command}}</code> <button type="button" class="btn btn-secondary" data-copy="{{.Command}}">Copy</button></li>{{end -}}
+</ul><p class="faint">Paste them in the terminal. The first one has already run.</p></section>{{end}}
+<div id="app" hx-get="/app/frame?id={{.ID}}" hx-trigger="load"><p class="wake" role="status"><span class="pulse"></span> Waking {{.Name}}. It was asleep, so this can take 20 seconds.</p></div>
 {{else}}<p class="wake">{{if $.Archived}}This app is archived. Go back to restore it from Box.{{else}}This app has been deleted, so it can't be opened.{{end}}</p>{{end}}{{end}}
 </body></html>{{end}}
 

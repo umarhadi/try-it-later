@@ -40,6 +40,10 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .ledger .green dd { color: var(--green); } .ledger .amber dd { color: var(--amber); } .ledger .red dd { color: var(--red); }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; }
 .tools .input { width: min(320px, 100%); }
+.kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
+.kinds a { padding: 5px 10px; border-radius: var(--r-sm); color: var(--text-2); }
+.kinds a:hover { background: var(--surface-3); }
+.kinds [aria-current] { background: var(--surface-3); color: var(--text); font-weight: 500; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 32px; align-items: start; }
 .split:not(:has(.card)) { grid-template-columns: 1fr; }
 #tiles { display: grid; gap: 22px; }
@@ -98,6 +102,13 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .using header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .using header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #app { display: grid; } #app iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.using:has(.examples) { grid-template: auto 1fr / minmax(220px, 300px) 1fr; }
+.using:has(.examples) header { grid-column: 1 / -1; }
+.examples { padding: 18px; overflow: auto; border-right: 1px solid var(--border); display: grid; gap: 14px; align-content: start; }
+.examples h2 { font-size: var(--fs-md); }
+.examples ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.examples li { display: grid; gap: 6px; justify-items: start; }
+.examples code { width: 100%; padding: 8px 10px; border-radius: var(--r-sm); background: var(--sunken); font: var(--fs-xs)/1.5 var(--mono); overflow-wrap: anywhere; }
 .wake { place-self: center; padding: 24px; text-align: center; }
 .door { min-height: 100vh; display: grid; place-items: center; }
 .door form { display: grid; gap: 16px; width: min(320px, 90vw); }
@@ -111,5 +122,6 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
   .side .brand { margin: 0; }
   .split, .today article { grid-template-columns: minmax(0, 1fr); }
   #panel { position: static; max-height: none; order: -1; scroll-margin-top: 12px; }
+  .using:has(.examples) { grid-template: auto auto 1fr / 1fr; } .examples { max-height: 34vh; border: 0; border-bottom: 1px solid var(--border); }
   .using header span { display: none; } .using header b { flex: 1; }
 }

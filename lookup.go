@@ -35,7 +35,7 @@ func (s *Site) lookup(ctx context.Context, who string) ([]Star, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	stars, err := s.Stars(ctx, who, nil)
+	stars, err := s.Stars(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (s *Site) lookup(ctx context.Context, who string) ([]Star, error) {
 
 // user shows a page to look somebody up. The Stars come after it, because reading them takes a while.
 func (s *Site) user(w http.ResponseWriter, r *http.Request) {
-	v := &View{Who: strings.TrimSpace(r.FormValue("name"))}
+	v := &View{PerKind: map[string]int{}, Who: strings.TrimSpace(r.FormValue("name"))}
 	if v.Who != "" && !userName.MatchString(v.Who) {
 		v.Who, v.Say = "", "That isn't a GitHub username. It only has letters, digits and hyphens."
 	}
@@ -69,8 +69,9 @@ func (s *Site) user(w http.ResponseWriter, r *http.Request) {
 		v.Say = v.Who + " hasn't starred any public repos."
 	}
 	for _, x := range stars {
-		if x.RunsWith != "" {
+		if kind := x.Kind(); kind != "" {
 			v.Fits++
+			v.PerKind[kind]++
 		}
 		v.Since = x.Starred
 		v.add(Tile{Star: x})

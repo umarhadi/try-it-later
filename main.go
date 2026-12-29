@@ -124,7 +124,7 @@ func serve(ctx context.Context, a *App) error {
 }
 
 // readStars goes through the GitHub connector. On a developer's own computer, GITHUB_TOKEN does instead.
-func readStars(ctx context.Context, who string, known map[string]Star) ([]Star, error) {
+func readStars(ctx context.Context, who string) ([]Star, error) {
 	g := &GitHub{Base: "https://api.github.com", Token: os.Getenv("GITHUB_TOKEN"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 	if g.Token == "" {
 		var err error
@@ -132,5 +132,5 @@ func readStars(ctx context.Context, who string, known map[string]Star) ([]Star, 
 			return nil, err
 		}
 	}
-	return g.Scan(ctx, who, known)
+	return g.Scan(ctx, who)
 }

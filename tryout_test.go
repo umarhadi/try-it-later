@@ -35,6 +35,7 @@ type fly struct {
 	files   map[string][]byte
 	build   string // what npm run build prints when it fails. It exits with 0, because the agent pipes it through tail
 	setup   int    // how setup.sh ends when a backup is built
+	example func(command string) (out string, exit int)
 }
 
 func picture(colours ...color.Color) []byte {
@@ -95,6 +96,8 @@ func newFly(t *testing.T) *fly {
 		case strings.Contains(command, "look.mjs"):
 			b, _ := json.Marshal(f.page(f.slept))
 			out = string(b)
+		case strings.Contains(command, "eval "):
+			out, exit = f.example(command)
 		case strings.Contains(command, "base64 -w0"):
 			out = base64.StdEncoding.EncodeToString([]byte("a file"))
 		case strings.Contains(command, "git clone"):
@@ -144,7 +147,7 @@ func newApp(t *testing.T, f *fly, m Model, stars ...Star) *App {
 	t.Cleanup(func() { store.db.Close() })
 	a := &App{Dir: dir, Base: "bench-base", Store: store, Model: m, Web: f.Client(),
 		Sprites: &Sprites{API: f.URL + "/v1", Token: "secret", HTTP: f.Client()},
-		Stars:   func(context.Context, string, map[string]Star) ([]Star, error) { return stars, nil }}
+		Stars:   func(context.Context, string) ([]Star, error) { return stars, nil }}
 	if err := store.SaveStars(stars); err != nil {
 		t.Fatal(err)
 	}
@@ -365,13 +368,13 @@ func github(t *testing.T, looked *[]string, breaks bool) *GitHub {
 		mu.Lock()
 		defer mu.Unlock()
 		repo := func(name, more string) string {
-			return fmt.Sprintf(`{"starred_at":"2021-03-14T00:00:00Z","repo":{"node_id":%q,"full_name":%[1]q,"pushed_at":"1"%s}}`, name, more)
+			return fmt.Sprintf(`{"starred_at":"2021-03-14T00:00:00Z","repo":{"node_id":%q,"full_name":%[1]q,"description":"It does things"%s}}`, name, more)
 		}
 		page := r.URL.Query().Get("page")
 		switch {
 		case r.URL.Path == "/user/starred" && page == "1":
 			fmt.Fprintf(w, "[%s]", strings.Join([]string{repo("a/web", ""), repo("a/secret", `,"private":true`), repo("a/old", `,"archived":true`),
-				repo("a/lib", ""), repo("a/gone", ""), repo("a/broken", ""), repo("a/known", "")}, ","))
+				repo("a/lib", ""), repo("a/gone", ""), repo("a/broken", ""), repo("a/tool", ""), repo("a/awesome-go", "")}, ","))
 		case r.URL.Path == "/user/starred":
 			fmt.Fprint(w, `[]`)
 		case r.URL.Path == "/users/fan/starred":
@@ -389,9 +392,11 @@ func github(t *testing.T, looked *[]string, breaks bool) *GitHub {
 			for _, id := range asked.Variables.IDs {
 				*looked = append(*looked, id)
 				nodes = append(nodes, cmp.Or(map[string]string{
-					"a/web":    `{"top":{"entries":[{"name":"package.json"},{"name":"Dockerfile"}]},"package":{"text":"{\"scripts\":{\"dev\":\"vite\"}}"}}`,
-					"a/broken": `{"top":{"entries":[{"name":"package.json"}]},"package":{"text":"{{"}}`,
-					"a/gone":   `null`,
+					"a/web":        `{"top":{"entries":[{"name":"package.json"},{"name":"Dockerfile"}]},"package":{"text":"{\"scripts\":{\"dev\":\"vite\"}}"}}`,
+					"a/broken":     `{"top":{"entries":[{"name":"package.json"}]},"package":{"text":"{{"}}`,
+					"a/tool":       `{"top":{"entries":[{"name":"Cargo.toml"}]},"src":{"entries":[{"name":"main.rs"}]},"package":null}`,
+					"a/awesome-go": `{"top":{"entries":[{"name":"go.mod"}]},"package":null}`,
+					"a/gone":       `null`,
 				}[id], `{"top":{"entries":[{"name":"README.md"}]},"package":null}`))
 			}
 			fmt.Fprintf(w, `{"data":{"nodes":[%s]}}`, strings.Join(nodes, ","))
@@ -405,7 +410,7 @@ func github(t *testing.T, looked *[]string, breaks bool) *GitHub {
 
 func TestStarsFromGitHub(t *testing.T) {
 	var looked []string
-	got, err := github(t, &looked, false).Scan(t.Context(), "", map[string]Star{"a/known": {Pushed: "1", RunsWith: "index.html"}})
+	got, err := github(t, &looked, false).Scan(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,13 +418,13 @@ func TestStarsFromGitHub(t *testing.T) {
 	for _, x := range got {
 		why[x.Repo] = x.RunsWith
 	}
-	if want := map[string]string{"a/web": "Dockerfile npm:dev", "a/old": "", "a/lib": "", "a/gone": "", "a/broken": "", "a/known": "index.html"}; !maps.Equal(why, want) {
+	if want := map[string]string{"a/web": "Dockerfile npm:dev", "a/old": "", "a/lib": "", "a/gone": "", "a/broken": "", "a/tool": "main.rs Cargo.toml", "a/awesome-go": ""}; !maps.Equal(why, want) {
 		t.Fatalf("got %v", why)
 	}
-	if want := []string{"a/web", "a/lib", "a/gone", "a/broken"}; !slices.Equal(looked, want) {
+	if want := []string{"a/web", "a/lib", "a/gone", "a/broken", "a/tool", "a/awesome-go"}; !slices.Equal(looked, want) {
 		t.Fatalf("looked at %v", looked)
 	}
-	if _, err := github(t, &looked, true).Scan(t.Context(), "", nil); err == nil || !strings.Contains(err.Error(), "too long") {
+	if _, err := github(t, &looked, true).Scan(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("half an answer isn't an answer: %v", err)
 	}
 }
@@ -427,11 +432,11 @@ func TestStarsFromGitHub(t *testing.T) {
 func TestStarsOfSomebodyElse(t *testing.T) {
 	var looked []string
 	g := github(t, &looked, false)
-	got, err := g.Scan(t.Context(), "fan", nil)
+	got, err := g.Scan(t.Context(), "fan")
 	if err != nil || len(got) != newest || len(looked) != newest {
 		t.Fatalf("%d Stars, looked into %d: %v", len(got), len(looked), err)
 	}
-	if _, err := g.Scan(t.Context(), "nobody", nil); !errors.Is(err, httpStatus(404)) {
+	if _, err := g.Scan(t.Context(), "nobody"); !errors.Is(err, httpStatus(404)) {
 		t.Fatalf("got %v", err)
 	}
 }

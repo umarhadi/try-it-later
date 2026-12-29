@@ -39,6 +39,8 @@ type Tryout struct {
 	Decided                     time.Time
 	Published, OnShow           bool // what the Owner lets a Visitor see
 	Lessons                     []Lesson
+	Kind                        string    // web, cli or library, once the agent has said so
+	Examples                    []Example // what a terminal or a code page shows. Empty if there is a real page
 	Backup                      Backup
 }
 
@@ -75,7 +77,7 @@ type Night struct {
 type Store struct{ db *sql.DB }
 
 const tables = `
-CREATE TABLE IF NOT EXISTS stars(repo TEXT PRIMARY KEY, description TEXT, language TEXT, runs_with TEXT, starred INTEGER, pushed TEXT);
+CREATE TABLE IF NOT EXISTS stars(repo TEXT PRIMARY KEY, description TEXT, language TEXT, runs_with TEXT, starred INTEGER);
 CREATE TABLE IF NOT EXISTS nights(id INTEGER PRIMARY KEY AUTOINCREMENT, by_hand INTEGER, started INTEGER, ended INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night INTEGER, repo TEXT, starred INTEGER, started INTEGER, ended INTEGER DEFAULT 0,
   outcome TEXT DEFAULT '', name TEXT DEFAULT '', line TEXT DEFAULT '', review TEXT DEFAULT '', commit_id TEXT DEFAULT '', port INTEGER DEFAULT 0, commands INTEGER DEFAULT 0,
@@ -84,6 +86,7 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
 CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
 CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS borrowed(tryout INTEGER PRIMARY KEY, who TEXT);
+CREATE TABLE IF NOT EXISTS demos(tryout INTEGER PRIMARY KEY, kind TEXT, examples TEXT);
 CREATE TABLE IF NOT EXISTS lookups(who TEXT, asked INTEGER, stars TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS hints(tryout INTEGER, repo TEXT, problem TEXT, fix TEXT, PRIMARY KEY(tryout, problem));`
 
@@ -131,7 +134,7 @@ func (s *Store) SaveStars(stars []Star) error {
 		return err
 	}
 	for _, x := range stars {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO stars VALUES(?,?,?,?,?,?)`, x.Repo, x.Description, x.Language, x.RunsWith, ms(x.Starred), x.Pushed); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO stars(repo, description, language, runs_with, starred) VALUES(?,?,?,?,?)`, x.Repo, x.Description, x.Language, x.RunsWith, ms(x.Starred)); err != nil {
 			return err
 		}
 	}
@@ -139,7 +142,7 @@ func (s *Store) SaveStars(stars []Star) error {
 }
 
 func (s *Store) Stars() ([]Star, error) {
-	rows, err := s.db.Query(`SELECT repo, description, language, runs_with, starred, pushed FROM stars ORDER BY starred DESC, repo`)
+	rows, err := s.db.Query(`SELECT repo, description, language, runs_with, starred FROM stars ORDER BY starred DESC, repo`)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +151,7 @@ func (s *Store) Stars() ([]Star, error) {
 	for rows.Next() {
 		var x Star
 		var when int64
-		if err := rows.Scan(&x.Repo, &x.Description, &x.Language, &x.RunsWith, &when, &x.Pushed); err != nil {
+		if err := rows.Scan(&x.Repo, &x.Description, &x.Language, &x.RunsWith, &when); err != nil {
 			return nil, err
 		}
 		x.Starred = at(when)
@@ -214,13 +217,13 @@ func (s *Store) Pickable() ([]Star, error) {
 }
 
 const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons,
-  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, ''), COALESCE(who, '')`
+  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, ''), COALESCE(who, ''), COALESCE(kind, ''), COALESCE(examples, '[]')`
 
 // Tryouts returns the newest first.
 func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
 
 func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
-	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id LEFT JOIN borrowed ON tryout = id `+where, args...)
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id LEFT JOIN borrowed ON borrowed.tryout = id LEFT JOIN demos ON demos.tryout = id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -229,15 +232,15 @@ func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
 	for rows.Next() {
 		var t Tryout
 		var starred, started, ended, decided, saved, restoreStarted, restoreEnded int64
-		var lessons string
+		var lessons, examples string
 		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
 			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons,
-			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say, &t.From); err != nil {
+			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say, &t.From, &t.Kind, &examples); err != nil {
 			return nil, err
 		}
 		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
 		t.Backup.Saved, t.Backup.Started, t.Backup.Ended = at(saved), at(restoreStarted), at(restoreEnded)
-		if err := json.Unmarshal([]byte(lessons), &t.Lessons); err != nil {
+		if err := errors.Join(json.Unmarshal([]byte(lessons), &t.Lessons), json.Unmarshal([]byte(examples), &t.Examples)); err != nil {
 			return nil, err
 		}
 		all = append(all, t)
@@ -313,6 +316,15 @@ func (s *Store) SaveRun(t Tryout) error {
 	lessons, err := json.Marshal(append([]Lesson{}, t.Lessons...))
 	if err != nil {
 		return err
+	}
+	if t.Kind != "" {
+		examples, err := json.Marshal(append([]Example{}, t.Examples...))
+		if err != nil {
+			return err
+		}
+		if err := s.exec(`INSERT OR REPLACE INTO demos VALUES(?,?,?)`, t.ID, t.Kind, string(examples)); err != nil {
+			return err
+		}
 	}
 	return s.exec(`UPDATE tryouts SET ended=?, outcome=?, name=?, line=?, review=?, commit_id=?, port=?, commands=?, bench=?, url=?, shot=?, accent=?, lessons=? WHERE id=?`,
 		ms(t.Ended), t.Outcome, t.Name, t.Line, t.Review, t.Commit, t.Port, t.Commands, t.Bench, t.URL, t.Shot, t.Accent, string(lessons), t.ID)

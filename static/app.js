@@ -1,7 +1,9 @@
-// Listen, and going back to the page a button was on. Everything else is htmx.
+// Listen, copying a command, and going back to the page a button was on. Everything else is htmx.
 document.addEventListener('click', (e) => {
   const button = e.target.closest('[data-listen]');
   if (button) listen(button.dataset.voice, button.dataset.listen);
+  const copy = e.target.closest('[data-copy]');
+  if (copy) navigator.clipboard.writeText(copy.dataset.copy).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = "Couldn't copy"; });
 });
 document.addEventListener('submit', (e) => {
   for (const field of e.target.querySelectorAll('[data-here]')) {

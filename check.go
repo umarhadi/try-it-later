@@ -128,6 +128,11 @@ type Patience struct{ Answer, Between time.Duration }
 // check opens the app the way the Owner will: at its public address, and again from asleep. It returns why the app doesn't count, or "" if it does.
 // An error means something of ours broke, which says nothing about the Star.
 func (a *App) check(ctx context.Context, t *Tryout) (string, error) {
+	if len(t.Examples) > 0 {
+		if why, err := a.prove(ctx, t); why != "" || err != nil {
+			return why, err
+		}
+	}
 	address, err := a.Sprites.Serve(ctx, t.Bench, "/home/sprite/start.sh", t.Port)
 	if err != nil {
 		return "", err

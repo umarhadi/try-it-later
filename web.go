@@ -38,12 +38,19 @@ type Site struct {
 
 func newSite(life context.Context, a *App) (*Site, error) {
 	pages, err := template.New("").Funcs(template.FuncMap{
-		"ago":   func(t time.Time) string { return ago(t, time.Now()) },
-		"some":  some,
-		"took":  took,
-		"many":  many,
-		"day":   func(t time.Time) string { return t.In(home).Format("Monday 2 January") },
-		"date":  func(t time.Time) string { return t.In(home).Format("2 January 2006") },
+		"ago":  func(t time.Time) string { return ago(t, time.Now()) },
+		"some": some,
+		"took": took,
+		"many": many,
+		"day":  func(t time.Time) string { return t.In(home).Format("Monday 2 January") },
+		"date": func(t time.Time) string { return t.In(home).Format("2 January 2006") },
+		"kind": func(kind string) string {
+			return map[string]string{web: "Web app", cli: "Command line tool", library: "Library"}[kind]
+		},
+		"kinds": func(kind string) string {
+			return map[string]string{web: "Web apps", cli: "Command line tools", library: "Libraries"}[kind]
+		},
+		"list":  func(all ...string) []string { return all },
 		"clock": func(d time.Duration) string { return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60) },
 		"label": func(outcome string) string {
 			return cmp.Or(map[string]string{works: "Works", needsSecret: "Needs an account or key", failed: "Didn't run", brokeUs: "Internal error", stopped: "Stopped"}[outcome], "Running")
@@ -135,6 +142,7 @@ type View struct {
 	Ledger   Ledger
 	Stars    int // Eligible or tried
 	Kept     bool
+	Kind     string // only the repos of this kind
 	Find     string
 	Years    []Year
 	Alive    []Tile // the ones that work, newest first
@@ -151,8 +159,9 @@ type View struct {
 	Earlier  []Tryout
 	Frame    string
 	CanTry   bool
-	Who      string    // the GitHub user whose Stars are shown
-	Fits     int       // how many of those are Eligible
+	Who      string // the GitHub user whose Stars are shown
+	Fits     int    // how many of those are Eligible
+	PerKind  map[string]int
 	Since    time.Time // when the oldest of them was starred
 	Cut      bool      // there may be older ones
 }
@@ -173,6 +182,14 @@ type Tile struct {
 	Star
 	T    *Tryout
 	Live bool
+}
+
+// kindOf is what the agent found, or else a guess.
+func kindOf(x Star, t *Tryout) string {
+	if t != nil {
+		return cmp.Or(t.Kind, x.Kind(), web)
+	}
+	return x.Kind()
 }
 
 // add puts a Star under its year. They come newest first.
@@ -243,7 +260,7 @@ func forVisitor(t *Tryout) {
 	if !t.OnShow {
 		t.URL, t.Bench = "", ""
 	}
-	t.Lessons, t.Backup.Bench = nil, ""
+	t.Lessons, t.Examples, t.Backup.Bench = nil, nil, ""
 	if t.Backup.Failed() {
 		t.Backup.Say = "It didn't work."
 	}
@@ -275,13 +292,13 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 			latest[t.Repo] = t
 		}
 	}
-	v := &View{Ledger: ledger, Kept: r.FormValue("kept") != "", Find: clip(r.FormValue("find"), 80)}
+	v := &View{Ledger: ledger, Kept: r.FormValue("kept") != "", Kind: r.FormValue("kind"), Find: clip(r.FormValue("find"), 80)}
 	find := strings.ToLower(v.Find)
 	public := map[string]bool{}
 	for _, x := range stars {
 		public[x.Repo] = true
 	}
-	if !v.Kept && find == "" {
+	if !v.Kept && v.Kind == "" && find == "" {
 		for _, t := range all {
 			if last := latest[t.Repo]; public[t.Repo] && t.Outcome == works && last.ID == t.ID && t.Decision != discard && len(v.Alive) < 8 {
 				v.Alive = append(v.Alive, Tile{Star: Star{Repo: t.Repo}, T: last})
@@ -295,6 +312,9 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Stars++
 		if v.Kept && (t == nil || t.Decision != keep) {
+			continue
+		}
+		if v.Kind != "" && v.Kind != kindOf(x, t) {
 			continue
 		}
 		if find != "" {
@@ -703,7 +723,7 @@ func (s *Site) publish(w http.ResponseWriter, r *http.Request) {
 
 func (s *Site) onShow(w http.ResponseWriter, r *http.Request) {
 	yes := r.PostFormValue("yes") == "1"
-	s.change(w, r, func(t Tryout) bool { return !yes || t.Decision == keep && t.Bench != "" },
+	s.change(w, r, func(t Tryout) bool { return !yes || t.Decision == keep && t.Bench != "" && !t.CanRunAnything() },
 		func(t Tryout) error { return s.Store.Show(t.ID, yes) })
 }
 

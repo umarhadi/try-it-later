@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,7 +18,6 @@ import (
 type Star struct {
 	Repo, Description, Language, RunsWith string
 	Starred                               time.Time
-	Pushed                                string
 	From                                  string // the GitHub user who starred it, or empty for the Owner
 }
 
@@ -68,7 +66,6 @@ type repoInfo struct {
 	Name        string `json:"full_name"`
 	Description string
 	Language    string
-	Pushed      string `json:"pushed_at"`
 	Private     bool
 	Archived    bool
 	Disabled    bool
@@ -79,8 +76,7 @@ type repoInfo struct {
 const newest = 1000
 
 // Scan lists somebody's public Stars, newest first, and works out which are Eligible. An empty who is the Owner.
-// known holds the last answers, so only new or changed repos are looked at again.
-func (g *GitHub) Scan(ctx context.Context, who string, known map[string]Star) ([]Star, error) {
+func (g *GitHub) Scan(ctx context.Context, who string) ([]Star, error) {
 	path := "/user/starred"
 	if who != "" {
 		path = "/users/" + who + "/starred"
@@ -103,10 +99,8 @@ func (g *GitHub) Scan(ctx context.Context, who string, known map[string]Star) ([
 			if r.Private || !repoName.MatchString(r.Name) {
 				continue // a private repo leaves no trace here, not even its name
 			}
-			x := Star{Repo: r.Name, Description: strings.Join(strings.Fields(r.Description), " "), Language: r.Language, Starred: s.Starred, Pushed: r.Pushed}
-			if old, ok := known[r.Name]; ok && old.Pushed == r.Pushed {
-				x.RunsWith = old.RunsWith
-			} else if !r.Archived && !r.Disabled && !mobile[r.Language] && r.Size < 100<<10 {
+			x := Star{Repo: r.Name, Description: strings.Join(strings.Fields(r.Description), " "), Language: r.Language, Starred: s.Starred}
+			if !r.Archived && !r.Disabled && !mobile[r.Language] && r.Size < 100<<10 {
 				look = append(look, r)
 			}
 			stars = append(stars, x)
@@ -117,7 +111,7 @@ func (g *GitHub) Scan(ctx context.Context, who string, known map[string]Star) ([
 		return nil, err
 	}
 	for i := range stars {
-		stars[i].RunsWith = cmp.Or(runsWith[stars[i].Repo], stars[i].RunsWith)
+		stars[i].RunsWith = runsWith[stars[i].Repo]
 	}
 	return stars, nil
 }
@@ -128,12 +122,48 @@ var (
 	mobile   = map[string]bool{"Swift": true, "Objective-C": true, "Kotlin": true}
 )
 
-// topFolder asks for what is in the top folder of many repos at once. GitHub counts that as one request.
-const topFolder = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Repository {
+// repoFiles asks which files many repos have, all at once. GitHub counts that as one request.
+const repoFiles = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Repository {
 	top: object(expression: "HEAD:") { ... on Tree { entries { name } } }
-	package: object(expression: "HEAD:package.json") { ... on Blob { text } } } } }`
+	src: object(expression: "HEAD:src") { ... on Tree { entries { name } } }
+	package: object(expression: "HEAD:package.json") { ... on Blob { text } }
+	pyproject: object(expression: "HEAD:pyproject.toml") { ... on Blob { text } } } } }`
 
-// runsWith looks in each repo's top folder for a sign that it is a web app we could start.
+type folder struct{ Entries []struct{ Name string } }
+
+func (f folder) has(name string) bool {
+	return slices.ContainsFunc(f.Entries, func(e struct{ Name string }) bool { return e.Name == name })
+}
+
+// notForHere are repos that have a tool's or a library's files, but nothing to show on a Linux computer: lists, courses, plugins, and what needs a graphics card.
+var notForHere = regexp.MustCompile(`(?i)\b(awesome|curated|roadmap|interviews?|cookbook|course|tutorials?|books?|plugins?|extension|n?vim|obsidian|vs ?code|raycast|skills?|prompts?|dotfiles|cuda|gpus?|weights|checkpoints|kernel|drivers?)\b`)
+
+// toolSigns and librarySigns are in RunsWith for a repo of that kind. Every other sign is of a web app.
+var (
+	toolSigns     = map[string]bool{"npm:bin": true, "main.go": true, "cmd": true, "main.rs": true, "py:scripts": true}
+	librarySigns  = map[string]bool{"package.json": true, "go.mod": true, "Cargo.toml": true, "pyproject.toml": true, "setup.py": true}
+	soundsLikeCLI = regexp.MustCompile(`(?i)\b(cli|command[- ]line|terminal|tui)\b`)
+)
+
+// Kind guesses what a Star is, from its files. It is empty if there is nothing to run.
+func (s Star) Kind() string {
+	kind := ""
+	for _, sign := range strings.Fields(s.RunsWith) {
+		switch {
+		case toolSigns[sign] && soundsLikeCLI.MatchString(s.Description):
+			return cli // even with a Dockerfile
+		case toolSigns[sign] && kind != web:
+			kind = cli
+		case librarySigns[sign] && kind == "":
+			kind = library
+		case !toolSigns[sign] && !librarySigns[sign]:
+			kind = web
+		}
+	}
+	return kind
+}
+
+// runsWith looks in each repo for signs that it is a web app, a tool or a library that we could run.
 func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]string, error) {
 	ctx, giveUp := context.WithCancelCause(ctx)
 	defer giveUp(nil)
@@ -152,13 +182,13 @@ func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]str
 			var answer struct {
 				Data struct {
 					Nodes []struct { // empty for a repo that is blocked or gone
-						Top     struct{ Entries []struct{ Name string } }
-						Package struct{ Text string }
+						Top, Src           folder
+						Package, Pyproject struct{ Text string }
 					}
 				}
 				Errors []struct{ Message string }
 			}
-			err := g.send(ctx, "/graphql", map[string]any{"query": topFolder, "variables": map[string]any{"ids": ids}}, &answer)
+			err := g.send(ctx, "/graphql", map[string]any{"query": repoFiles, "variables": map[string]any{"ids": ids}}, &answer)
 			if err == nil && len(answer.Data.Nodes) != len(batch) {
 				err = fmt.Errorf("GitHub answered for %d of %d repos: %v", len(answer.Data.Nodes), len(batch), answer.Errors)
 			}
@@ -175,13 +205,37 @@ func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]str
 						signs = append(signs, f.Name)
 					}
 				}
-				var pkg struct{ Scripts map[string]any }
+				var pkg struct {
+					Name                              string
+					Private                           bool
+					Scripts                           map[string]any
+					Bin, Main, Module, Exports, Types any
+				}
 				if json.Unmarshal([]byte(n.Package.Text), &pkg) == nil { // a broken package.json is no reason to run it
 					for _, s := range []string{"dev", "start"} {
 						if pkg.Scripts[s] != nil {
 							signs = append(signs, "npm:"+s)
 						}
 					}
+				}
+				words := strings.NewReplacer("-", " ", "_", " ", "/", " ", ".", " ").Replace(batch[i].Name) + " " + batch[i].Description
+				if !notForHere.MatchString(words) {
+					add := func(sign string, yes bool) {
+						if yes {
+							signs = append(signs, sign)
+						}
+					}
+					python, rust, golang := n.Pyproject.Text, n.Top.has("Cargo.toml"), n.Top.has("go.mod")
+					add("npm:bin", pkg.Bin != nil)
+					add("main.go", golang && n.Top.has("main.go"))
+					add("cmd", golang && n.Top.has("cmd"))
+					add("main.rs", rust && n.Src.has("main.rs"))
+					add("py:scripts", strings.Contains(python, "[project.scripts]") || strings.Contains(python, "[tool.poetry.scripts]"))
+					add("package.json", !pkg.Private && pkg.Name != "" && (pkg.Main != nil || pkg.Module != nil || pkg.Exports != nil || pkg.Types != nil))
+					add("go.mod", golang)
+					add("Cargo.toml", rust)
+					add("pyproject.toml", python != "")
+					add("setup.py", n.Top.has("setup.py"))
 				}
 				found[batch[i].Name] = strings.Join(signs, " ")
 			}
