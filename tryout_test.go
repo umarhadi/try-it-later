@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -142,7 +144,7 @@ func newApp(t *testing.T, f *fly, m Model, stars ...Star) *App {
 	t.Cleanup(func() { store.db.Close() })
 	a := &App{Dir: dir, Base: "bench-base", Store: store, Model: m, Web: f.Client(),
 		Sprites: &Sprites{API: f.URL + "/v1", Token: "secret", HTTP: f.Client()},
-		Stars:   func(context.Context, map[string]Star) ([]Star, error) { return stars, nil }}
+		Stars:   func(context.Context, string, map[string]Star) ([]Star, error) { return stars, nil }}
 	if err := store.SaveStars(stars); err != nil {
 		t.Fatal(err)
 	}
@@ -356,35 +358,54 @@ func TestOneAtATime(t *testing.T) {
 	}
 }
 
-func TestStarsFromGitHub(t *testing.T) {
-	looked := []string{}
+// github answers like GitHub, for the Owner and for a user with too many Stars. It keeps the IDs of the repos that were looked into.
+func github(t *testing.T, looked *[]string, breaks bool) *GitHub {
 	var mu sync.Mutex
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		repo := func(name, more string) string {
+			return fmt.Sprintf(`{"starred_at":"2021-03-14T00:00:00Z","repo":{"node_id":%q,"full_name":%[1]q,"pushed_at":"1"%s}}`, name, more)
+		}
+		page := r.URL.Query().Get("page")
 		switch {
-		case r.URL.Path == "/user/starred" && r.URL.Query().Get("page") == "1":
-			fmt.Fprint(w, `[{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/web","default_branch":"main","pushed_at":"1"}},
-{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/secret","default_branch":"main","pushed_at":"1","private":true}},
-{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/old","default_branch":"main","pushed_at":"1","archived":true}},
-{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/lib","default_branch":"main","pushed_at":"1"}},
-{"starred_at":"2021-03-14T00:00:00Z","repo":{"full_name":"a/known","default_branch":"main","pushed_at":"1"}}]`)
+		case r.URL.Path == "/user/starred" && page == "1":
+			fmt.Fprintf(w, "[%s]", strings.Join([]string{repo("a/web", ""), repo("a/secret", `,"private":true`), repo("a/old", `,"archived":true`),
+				repo("a/lib", ""), repo("a/gone", ""), repo("a/broken", ""), repo("a/known", "")}, ","))
 		case r.URL.Path == "/user/starred":
 			fmt.Fprint(w, `[]`)
-		case strings.HasSuffix(r.URL.Path, "package.json"):
-			fmt.Fprint(w, `{"scripts":{"dev":"vite"}}`)
-		default:
-			looked = append(looked, r.URL.Path)
-			if strings.Contains(r.URL.Path, "a/web") {
-				fmt.Fprint(w, `{"tree":[{"path":"package.json"},{"path":"Dockerfile"}]}`)
-			} else {
-				fmt.Fprint(w, `{"tree":[{"path":"README.md"}]}`)
+		case r.URL.Path == "/users/fan/starred":
+			var all []string
+			for i := range 100 {
+				all = append(all, repo(fmt.Sprintf("b/repo%s-%d", page, i), ""))
 			}
+			fmt.Fprintf(w, "[%s]", strings.Join(all, ","))
+		case r.URL.Path == "/graphql" && breaks:
+			fmt.Fprint(w, `{"data":null,"errors":[{"message":"it took too long"}]}`)
+		case r.URL.Path == "/graphql":
+			var asked struct{ Variables struct{ IDs []string } }
+			json.NewDecoder(r.Body).Decode(&asked)
+			var nodes []string
+			for _, id := range asked.Variables.IDs {
+				*looked = append(*looked, id)
+				nodes = append(nodes, cmp.Or(map[string]string{
+					"a/web":    `{"top":{"entries":[{"name":"package.json"},{"name":"Dockerfile"}]},"package":{"text":"{\"scripts\":{\"dev\":\"vite\"}}"}}`,
+					"a/broken": `{"top":{"entries":[{"name":"package.json"}]},"package":{"text":"{{"}}`,
+					"a/gone":   `null`,
+				}[id], `{"top":{"entries":[{"name":"README.md"}]},"package":null}`))
+			}
+			fmt.Fprintf(w, `{"data":{"nodes":[%s]}}`, strings.Join(nodes, ","))
+		default:
+			http.NotFound(w, r)
 		}
 	}))
-	defer s.Close()
-	g := &GitHub{Base: s.URL, HTTP: s.Client()}
-	got, err := g.Scan(t.Context(), map[string]Star{"a/known": {Pushed: "1", RunsWith: "index.html"}})
+	t.Cleanup(s.Close)
+	return &GitHub{Base: s.URL, HTTP: s.Client()}
+}
+
+func TestStarsFromGitHub(t *testing.T) {
+	var looked []string
+	got, err := github(t, &looked, false).Scan(t.Context(), "", map[string]Star{"a/known": {Pushed: "1", RunsWith: "index.html"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,12 +413,26 @@ func TestStarsFromGitHub(t *testing.T) {
 	for _, x := range got {
 		why[x.Repo] = x.RunsWith
 	}
-	if len(got) != 4 || why["a/web"] != "npm:dev Dockerfile" || why["a/old"] != "" || why["a/lib"] != "" || why["a/known"] != "index.html" {
+	if want := map[string]string{"a/web": "Dockerfile npm:dev", "a/old": "", "a/lib": "", "a/gone": "", "a/broken": "", "a/known": "index.html"}; !maps.Equal(why, want) {
 		t.Fatalf("got %v", why)
 	}
-	slices.Sort(looked)
-	if len(looked) != 2 || strings.Contains(strings.Join(looked, " "), "secret") {
+	if want := []string{"a/web", "a/lib", "a/gone", "a/broken"}; !slices.Equal(looked, want) {
 		t.Fatalf("looked at %v", looked)
+	}
+	if _, err := github(t, &looked, true).Scan(t.Context(), "", nil); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("half an answer isn't an answer: %v", err)
+	}
+}
+
+func TestStarsOfSomebodyElse(t *testing.T) {
+	var looked []string
+	g := github(t, &looked, false)
+	got, err := g.Scan(t.Context(), "fan", nil)
+	if err != nil || len(got) != newest || len(looked) != newest {
+		t.Fatalf("%d Stars, looked into %d: %v", len(got), len(looked), err)
+	}
+	if _, err := g.Scan(t.Context(), "nobody", nil); !errors.Is(err, httpStatus(404)) {
+		t.Fatalf("got %v", err)
 	}
 }
 

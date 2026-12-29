@@ -34,8 +34,8 @@ type App struct {
 	Store    *Store
 	Sprites  *Sprites
 	Model    Model
-	Stars    func(ctx context.Context, known map[string]Star) ([]Star, error)
-	Web      *http.Client // for visiting apps
+	Stars    func(ctx context.Context, who string, known map[string]Star) ([]Star, error) // see GitHub.Scan
+	Web      *http.Client                                                                 // for visiting apps
 	Patience Patience
 	boxing   sync.Mutex // one upload at a time, so a second Keep doesn't repeat the first
 }
@@ -135,7 +135,7 @@ func (a *App) Refresh(ctx context.Context) error {
 	for _, s := range old {
 		known[s.Repo] = s
 	}
-	stars, err := a.Stars(ctx, known)
+	stars, err := a.Stars(ctx, "", known)
 	if err != nil {
 		return err
 	}

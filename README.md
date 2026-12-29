@@ -28,6 +28,8 @@ Two kinds of Sprite, and only one of them is trusted.
 
 Every failure is counted on the dashboard too.
 
+**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. This only looks: nothing is run. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
+
 ## Run your own
 
 You need Go, flyctl, a Sprites 2 organization, and two Sprites: `try-it-later`, with Claude Code signed in and allowed to use your GitHub, Box, Pinecone and Deepgram connectors, and `bench-base`, a clean one with Docker, Node and a headless browser, saved as checkpoint `v1`.

@@ -21,6 +21,7 @@
   <a href="/replay/">Replay</a>
   <a href="/repos"{{if and (eq .Page "repos") (not .Kept)}} aria-current="page"{{end}}>All repos</a>
   <a href="/repos?kept=1"{{if and (eq .Page "repos") .Kept}} aria-current="page"{{end}}>Kept apps</a>
+  <a href="/user"{{if eq .Page "user"}} aria-current="page"{{end}}>Look up a user</a>
   <span class="gap"></span>
   {{if .Owner}}<form method="post" action="/signout"><button>Sign out</button></form>{{else}}<a href="/signin">Sign in</a>{{end}}
 </nav>
@@ -91,6 +92,27 @@
 {{define "similar"}}{{if .Similar}}<section class="more"><h2>Similar repos</h2><ul>
 {{- range .Similar}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a> {{.Description}}</li>{{end -}}
 </ul></section>{{end}}{{end}}
+
+{{/* ---------- somebody else's stars ---------- */}}
+
+{{define "user"}}{{template "top" .}}
+<header class="intro">
+  <h1>How many repos did you star to try later?</h1><p>Type a GitHub username to see everything that person starred, and which of those the agent could try. This only looks. Nothing is installed or run.</p>
+  <form class="tools" action="/user">
+    <input class="input input-lg" name="name" value="{{.Who}}" placeholder="GitHub username" aria-label="GitHub username" required maxlength="39" autocapitalize="none" autocomplete="off" spellcheck="false">
+    <button class="btn btn-primary btn-lg">Show the stars</button>
+  </form>
+</header>
+{{if .Who}}<div id="tiles" hx-get="/user/stars?name={{.Who}}" hx-trigger="load" hx-swap="outerHTML" aria-live="polite"><p class="faint"><span class="pulse"></span> Reading the stars of {{.Who}}. This can take half a minute.</p></div>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "stars"}}<div id="tiles">{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
+{{- if .Years}}<p>{{if .Cut}}These are the newest {{many .Stars "public repo"}} that <a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> starred, going back to {{date .Since}}.
+{{- else}}<a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> has starred {{many .Stars "public repo"}} since {{date .Since}}.{{end}} <b>{{.Fits}}</b> of them look like a web app the agent could try.</p>
+<p class="faint">Each square is one repo, by the year it was starred. The coloured ones could be tried. Pick one to see it on GitHub.</p>{{end}}{{range .Years}}
+<section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
+{{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{if .RunsWith}}, could be tried{{end}}"></a>{{end -}}
+</div></section>{{end}}</div>{{end}}
 
 {{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
 {{define "session"}}{{if .Learned}}<p class="faint">The agent was shown what had fixed a similar problem in {{range $i, $repo := .Learned}}{{if $i}} and {{end}}{{$repo}}{{end}}.</p>{{end}}

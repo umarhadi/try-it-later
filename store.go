@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
   published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
 CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS lookups(who TEXT, asked INTEGER, stars TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS hints(tryout INTEGER, repo TEXT, problem TEXT, fix TEXT, PRIMARY KEY(tryout, problem));`
 
 // openStore opens the one file that the dashboard and a Night share, each from its own process.
@@ -152,6 +153,43 @@ func (s *Store) Stars() ([]Star, error) {
 		all = append(all, x)
 	}
 	return all, rows.Err()
+}
+
+// Lookup is what was found less than a day ago when a Visitor asked for somebody's Stars.
+func (s *Store) Lookup(who string, now time.Time) (stars []Star, ok bool, err error) {
+	var found string
+	err = s.db.QueryRow(`SELECT stars FROM lookups WHERE who = ? AND asked > ? AND stars != '' LIMIT 1`, who, ms(now.Add(-24*time.Hour))).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	return stars, true, json.Unmarshal([]byte(found), &stars)
+}
+
+// StartLookup counts one more, unless there were too many in the last hour. It forgets those of more than a day ago.
+func (s *Store) StartLookup(who string, most int, now time.Time) (id int64, err error) {
+	if err := s.exec(`DELETE FROM lookups WHERE asked <= ?`, ms(now.Add(-24*time.Hour))); err != nil {
+		return 0, err
+	}
+	r, err := s.db.Exec(`INSERT INTO lookups(who, asked) SELECT ?, ? WHERE (SELECT COUNT(*) FROM lookups WHERE asked > ?) < ?`, who, ms(now), ms(now.Add(-time.Hour)), most)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := r.RowsAffected(); err != nil {
+		return 0, err
+	} else if n == 0 {
+		return 0, errLookups
+	}
+	return r.LastInsertId()
+}
+
+func (s *Store) SaveLookup(id int64, stars []Star) error {
+	found, err := json.Marshal(append([]Star{}, stars...))
+	if err != nil {
+		return err
+	}
+	return s.exec(`UPDATE lookups SET stars = ? WHERE rowid = ?`, string(found), id)
 }
 
 // Pickable are the Stars a Night may choose from.

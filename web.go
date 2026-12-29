@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type Site struct {
 	door  *Door
 	pages *template.Template
 	life  context.Context // ends when the server does
+	reads sync.Mutex      // one lookup at a time, because GitHub refuses many requests at once
 }
 
 func newSite(life context.Context, a *App) (*Site, error) {
@@ -67,6 +69,8 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("GET /repos", s.repos)
 	mux.HandleFunc("GET /tiles", s.repos)
 	mux.HandleFunc("GET /star", s.star)
+	mux.HandleFunc("GET /user", s.user)
+	mux.HandleFunc("GET /user/stars", s.user)
 	mux.HandleFunc("GET /live", s.live)
 	mux.HandleFunc("GET /shots/{file}", s.file("shots", ".png"))
 	mux.HandleFunc("GET /voice/{file}", s.file("voice", ".mp3"))
@@ -147,6 +151,10 @@ type View struct {
 	Earlier  []Tryout
 	Frame    string
 	CanTry   bool
+	Who      string    // the GitHub user whose Stars are shown
+	Fits     int       // how many of those are Eligible
+	Since    time.Time // when the oldest of them was starred
+	Cut      bool      // there may be older ones
 }
 
 type Live struct {
@@ -165,6 +173,16 @@ type Tile struct {
 	Star
 	T    *Tryout
 	Live bool
+}
+
+// add puts a Star under its year. They come newest first.
+func (v *View) add(t Tile) {
+	year := t.Starred.In(home).Year()
+	if n := len(v.Years); n == 0 || v.Years[n-1].Year != year {
+		v.Years = append(v.Years, Year{Year: year})
+	}
+	y := &v.Years[len(v.Years)-1]
+	y.Tiles = append(y.Tiles, t)
 }
 
 func (s *Site) show(w http.ResponseWriter, r *http.Request, name string, v *View) {
@@ -288,12 +306,7 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		year := x.Starred.In(home).Year()
-		if n := len(v.Years); n == 0 || v.Years[n-1].Year != year {
-			v.Years = append(v.Years, Year{Year: year})
-		}
-		y := &v.Years[len(v.Years)-1]
-		y.Tiles = append(y.Tiles, Tile{x, t, x.Repo == running})
+		v.add(Tile{x, t, x.Repo == running})
 	}
 	if repo := r.FormValue("star"); repo != "" {
 		if err := s.fillStar(r, v, repo); err != nil && !errors.Is(err, errNotStar) {
