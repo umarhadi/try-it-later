@@ -89,7 +89,7 @@ func run(ctx context.Context, dir, base, model string, args []string) error {
 		fmt.Printf("%d public Stars, %d that a Night can pick\n", len(all), len(pickable))
 		return nil
 	case len(args) == 2 && args[0] == "try":
-		t, err := a.Try(ctx, args[1], func() { log.Printf("trying %s", args[1]) })
+		t, err := a.Try(ctx, args[1], "", func() { log.Printf("trying %s", args[1]) })
 		if err != nil {
 			return err
 		}

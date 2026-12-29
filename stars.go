@@ -20,6 +20,7 @@ type Star struct {
 	Repo, Description, Language, RunsWith string
 	Starred                               time.Time
 	Pushed                                string
+	From                                  string // the GitHub user who starred it, or empty for the Owner
 }
 
 // GitHub is reached through a Sprites connector, so there is no key here. Token is only for a developer's own computer.

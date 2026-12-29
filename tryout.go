@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -44,7 +45,7 @@ var (
 	errBusy    = errors.New("another Tryout is running")
 	errStopped = errors.New("stopped by the Owner")
 	errTime    = errors.New("ran out of time")
-	errNotStar = errors.New("that isn't one of the Owner's public Stars")
+	errNotStar = errors.New("that isn't a public Star of the Owner, or of anyone looked up today")
 )
 
 // alone makes sure only one Tryout or Night runs, also across processes. The lock ends with the process.
@@ -103,26 +104,49 @@ func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 	return nil
 }
 
-// Try makes one Tryout of a Star the Owner names. ready is called once it is certain to start.
-func (a *App) Try(ctx context.Context, repo string, ready func()) (t Tryout, err error) {
+// find returns one of the Owner's Stars, or one that a lookup of from showed, or one of somebody else's that was tried before.
+func (a *App) find(repo, from string) (Star, error) {
+	stars, err := a.Store.Stars()
+	if err != nil {
+		return Star{}, err
+	}
+	if from != "" {
+		theirs, _, err := a.Store.Lookup(strings.ToLower(from), time.Now())
+		if err != nil {
+			return Star{}, err
+		}
+		for _, s := range theirs {
+			s.From = from
+			stars = append(stars, s)
+		}
+	}
+	for _, s := range stars {
+		if strings.EqualFold(s.Repo, repo) {
+			return s, nil
+		}
+	}
+	tried, err := a.Store.tryouts(`WHERE repo = ? AND who != '' ORDER BY id DESC LIMIT 1`, repo)
+	if err != nil || len(tried) == 0 {
+		return Star{}, cmp.Or(err, errNotStar)
+	}
+	return Star{Repo: tried[0].Repo, Starred: tried[0].Starred, From: tried[0].From, RunsWith: "an earlier Tryout"}, nil
+}
+
+// Try makes one Tryout of a Star the Owner names, which may be somebody else's. ready is called once it is certain to start.
+func (a *App) Try(ctx context.Context, repo, from string, ready func()) (t Tryout, err error) {
 	release, err := a.alone()
 	if err != nil {
 		return t, err
 	}
 	defer release()
-	stars, err := a.Store.Stars()
+	star, err := a.find(repo, from)
 	if err != nil {
 		return t, err
 	}
-	for _, s := range stars {
-		if strings.EqualFold(s.Repo, repo) {
-			ready()
-			defer stayAwake(ctx)()
-			a.tidy(ctx, false)
-			return a.tryout(ctx, s, 0)
-		}
-	}
-	return t, errNotStar
+	ready()
+	defer stayAwake(ctx)()
+	a.tidy(ctx, false)
+	return a.tryout(ctx, star, 0)
 }
 
 // Refresh reads the Owner's Stars again.
@@ -223,7 +247,7 @@ type stepper func(say, cmd string) (done func(out string, exit int))
 // tryout tries one Star on a Bench of its own. An error means it could not even be written down.
 func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, err error) {
 	_, short, _ := strings.Cut(star.Repo, "/")
-	t = Tryout{Night: night, Repo: star.Repo, Starred: star.Starred, Started: time.Now(), Name: short}
+	t = Tryout{Night: night, Repo: star.Repo, Starred: star.Starred, From: star.From, Started: time.Now(), Name: short}
 	if err := a.Store.StartTryout(&t); err != nil {
 		return t, err
 	}
@@ -396,6 +420,9 @@ func lastLine(s string) string {
 }
 
 func task(t Tryout) string {
+	if t.From != "" {
+		return fmt.Sprintf("Try this one: %s\nThe person you do this for never starred it. They found it today among the stars of %s, who starred it %s. Begin the review with that.", t.Repo, t.From, ago(t.Starred, t.Started))
+	}
 	return fmt.Sprintf("Try this one: %s\nIt was starred on %s, %s.", t.Repo, t.Starred.In(home).Format("2 January 2006"), ago(t.Starred, t.Started))
 }
 

@@ -29,6 +29,7 @@ type Tryout struct {
 	ID, Night                   int64 // Night is 0 when the Owner asked for this Star
 	Repo                        string
 	Starred                     time.Time
+	From                        string    // the GitHub user who starred it, or empty for the Owner
 	Started, Ended              time.Time // Ended is zero while it runs
 	Outcome, Name, Line, Review string
 	Commit                      string
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS tryouts(id INTEGER PRIMARY KEY AUTOINCREMENT, night I
   published INTEGER DEFAULT 0, on_show INTEGER DEFAULT 0, lessons TEXT DEFAULT '[]', stop INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS steps(tryout INTEGER, n INTEGER, say TEXT, cmd TEXT, out TEXT DEFAULT '', exit INTEGER DEFAULT 0, started INTEGER, ended INTEGER DEFAULT 0, PRIMARY KEY(tryout, n));
 CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER, restore_started INTEGER DEFAULT 0, restore_ended INTEGER DEFAULT 0, restore_bench TEXT DEFAULT '', restore_say TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS borrowed(tryout INTEGER PRIMARY KEY, who TEXT);
 CREATE TABLE IF NOT EXISTS lookups(who TEXT, asked INTEGER, stars TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS hints(tryout INTEGER, repo TEXT, problem TEXT, fix TEXT, PRIMARY KEY(tryout, problem));`
 
@@ -212,13 +214,13 @@ func (s *Store) Pickable() ([]Star, error) {
 }
 
 const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons,
-  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, '')`
+  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, ''), COALESCE(who, '')`
 
 // Tryouts returns the newest first.
 func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
 
 func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
-	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id `+where, args...)
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id LEFT JOIN borrowed ON tryout = id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +232,7 @@ func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
 		var lessons string
 		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
 			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons,
-			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say); err != nil {
+			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say, &t.From); err != nil {
 			return nil, err
 		}
 		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
@@ -300,8 +302,10 @@ func (s *Store) StartTryout(t *Tryout) error {
 	if err != nil {
 		return err
 	}
-	t.ID, err = r.LastInsertId()
-	return err
+	if t.ID, err = r.LastInsertId(); err != nil || t.From == "" {
+		return err
+	}
+	return s.exec(`INSERT INTO borrowed VALUES(?,?)`, t.ID, t.From)
 }
 
 // SaveRun stores what the Tryout itself finds out. The Owner's choices are stored apart, so neither overwrites the other.

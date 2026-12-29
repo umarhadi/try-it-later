@@ -317,17 +317,16 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 	s.show(w, r, strings.TrimPrefix(r.URL.Path, "/"), v)
 }
 
-// fillStar loads one Star with its last Tryout.
+// fillStar loads one Star with its last Tryout. Only the Owner gets somebody else's.
 func (s *Site) fillStar(r *http.Request, v *View, repo string) error {
-	stars, err := s.Store.Stars()
+	star, err := s.find(repo, r.FormValue("from"))
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(stars, func(x Star) bool { return x.Repo == repo })
-	if i < 0 {
+	if star.From != "" && !s.door.isOwner(r) {
 		return errNotStar
 	}
-	v.Star = &stars[i]
+	v.Star, repo = &star, star.Repo
 	all, err := s.Store.tryouts(`WHERE repo = ? AND outcome != ? ORDER BY id DESC LIMIT 1`, repo, stopped)
 	if err != nil {
 		return err
@@ -579,7 +578,7 @@ func (s *Site) begin(w http.ResponseWriter, r *http.Request, to string, do func(
 		case errors.Is(err, errBusy):
 			http.Redirect(w, r, "/repos?say=busy", http.StatusSeeOther)
 		case errors.Is(err, errNotStar):
-			http.Error(w, "That isn't one of the public repos you starred.", http.StatusBadRequest)
+			http.Error(w, "That isn't a public repo you starred. If it is somebody else's, look that person up again first.", http.StatusBadRequest)
 		case errors.Is(err, errNotArchived), errors.Is(err, errNoTryout):
 			http.Error(w, "That one isn't archived.", http.StatusConflict)
 		case err != nil:
@@ -591,9 +590,9 @@ func (s *Site) begin(w http.ResponseWriter, r *http.Request, to string, do func(
 }
 
 func (s *Site) try(w http.ResponseWriter, r *http.Request) {
-	repo := r.PostFormValue("repo")
+	repo, from := r.PostFormValue("repo"), r.PostFormValue("from")
 	s.begin(w, r, "/repos?say=started&star="+url.QueryEscape(repo), func(ctx context.Context, ready func()) error {
-		_, err := s.App.Try(ctx, repo, ready)
+		_, err := s.App.Try(ctx, repo, from, ready)
 		return err
 	})
 }

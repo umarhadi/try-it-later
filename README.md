@@ -28,7 +28,7 @@ Two kinds of Sprite, and only one of them is trusted.
 
 Every failure is counted on the dashboard too.
 
-**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. This only looks: nothing is run. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
+**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. Visitors only look. Signed in, I can also have the agent try one of them. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
 
 ## Run your own
 

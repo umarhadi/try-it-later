@@ -153,7 +153,7 @@ func newApp(t *testing.T, f *fly, m Model, stars ...Star) *App {
 
 func try(t *testing.T, a *App, repo string) Tryout {
 	t.Helper()
-	got, err := a.Try(t.Context(), repo, func() {})
+	got, err := a.Try(t.Context(), repo, "", func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestOneAtATime(t *testing.T) {
 		return Answer{Claim: failed}, nil
 	}, star("a/b"))
 	try(t, a, "a/b")
-	if _, err := a.Try(t.Context(), "someone/else", func() { t.Error("it started") }); !errors.Is(err, errNotStar) {
+	if _, err := a.Try(t.Context(), "someone/else", "", func() { t.Error("it started") }); !errors.Is(err, errNotStar) {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -6,7 +6,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
   for (const field of e.target.querySelectorAll('[data-here]')) {
     const star = document.querySelector('#panel a[href^="https://github.com/"]');
-    field.value = location.pathname === '/repos' && star ? `/repos?star=${encodeURIComponent(star.pathname.slice(1))}` : location.pathname + location.search;
+    field.value = star ? `/repos?star=${encodeURIComponent(star.pathname.slice(1))}` : location.pathname + location.search;
   }
 });
 document.addEventListener('htmx:afterSettle', (e) => { // on a phone the panel is above the tiles

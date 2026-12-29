@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,73 @@ func TestAVisitorLooksSomebodyUp(t *testing.T) {
 	}
 	if _, ok, err := a.Store.Lookup("fan", time.Now().Add(25*time.Hour)); ok || err != nil {
 		t.Fatalf("still remembered after a day: %v", err)
+	}
+}
+
+func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
+	var told string
+	model := func(ctx context.Context, task string, hands Hands) (Answer, error) {
+		told = task
+		return says(claimsWorks)(ctx, task, hands)
+	}
+	a := newApp(t, newFly(t), model, star("mine/app"))
+	a.Stars = func(context.Context, string, map[string]Star) ([]Star, error) {
+		return []Star{{Repo: "b/app", RunsWith: "Dockerfile", Starred: time.Now().AddDate(-3, 0, 0)}, {Repo: "b/lib", Starred: time.Now().AddDate(-4, 0, 0)}}, nil
+	}
+	b := newBrowser(t, a)
+	b.get("/user/stars?name=Fan")
+	theirs := url.Values{"repo": {"b/app"}, "from": {"Fan"}}
+	if w := b.send("POST", "/try", theirs); w.Code != 403 {
+		t.Fatalf("a Visitor got %d", w.Code)
+	}
+	if w := b.send("GET", "/star?repo=b/app&from=Fan", nil); w.Code != 404 {
+		t.Fatalf("a Visitor got %d", w.Code)
+	}
+	b.signIn()
+	if page := b.get("/star?repo=b/app&from=Fan"); !strings.Contains(page, "Try it now") || !strings.Contains(page, "Fan starred it 3 years ago") {
+		t.Fatalf("got %s", page)
+	}
+	if page := b.get("/star?repo=b/lib&from=Fan"); strings.Contains(page, "Try it now") {
+		t.Fatalf("a library can be tried: %s", page)
+	}
+	for _, no := range []url.Values{{"repo": {"b/app"}}, {"repo": {"b/app"}, "from": {"other"}}, {"repo": {"x/y"}, "from": {"Fan"}}} {
+		if w := b.send("POST", "/try", no); w.Code != 400 {
+			t.Fatalf("%v answered %d", no, w.Code)
+		}
+	}
+	if w := b.send("POST", "/try", theirs); w.Code != 303 {
+		t.Fatalf("answered %d: %s", w.Code, w.Body)
+	}
+	var got Tryout
+	for end := time.Now().Add(20 * time.Second); got.Outcome == "" && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if all, err := a.Store.Tryouts(); err != nil {
+			t.Fatal(err)
+		} else if len(all) > 0 {
+			got = all[0]
+		}
+	}
+	if got.Outcome != works || got.From != "Fan" || got.Waited() < 1000 || !strings.Contains(told, "among the stars of Fan") {
+		t.Fatalf("got %+v, told %q", got, told)
+	}
+	for _, path := range []string{"/repos?star=b/app", "/today"} {
+		if page := b.get(path); !strings.Contains(page, "Fan starred it") || strings.Contains(page, "replay</button>") {
+			t.Fatalf("%s shows %s", path, page)
+		}
+	}
+	if s, err := a.find("b/app", ""); err != nil || s.From != "Fan" || s.RunsWith == "" {
+		t.Fatalf("it can't be tried again: %+v %v", s, err)
+	}
+	if err := a.Store.Publish(got.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	b.cookie = ""
+	if page := b.get("/repos?star=b/app"); strings.Contains(page, "b/app") {
+		t.Fatalf("a Visitor sees it: %s", page)
+	}
+	if w := b.send("GET", "/shots/"+got.Shot, nil); w.Code != 404 {
+		t.Fatalf("a Visitor got its picture: %d", w.Code)
+	}
+	if page := b.get("/replay/data.json"); strings.Contains(page, "b/app") {
+		t.Fatal("it is in the Replay")
 	}
 }

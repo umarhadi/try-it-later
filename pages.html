@@ -39,7 +39,7 @@
 
 {{define "badge"}}<span class="badge {{tone .Outcome}}">{{label .Outcome}}</span>{{end}}
 
-{{define "waited"}}Starred {{ago .Starred}}.{{end}}
+{{define "waited"}}{{if .From}}{{.From}} starred it {{ago .Starred}}.{{else}}Starred {{ago .Starred}}.{{end}}{{end}}
 
 {{/* ---------- all repos ---------- */}}
 
@@ -84,7 +84,8 @@
   {{if .Review}}<p>{{.Review}}</p>{{else}}<p>{{.Line}}</p>{{end}}
   {{template "buttons" $}}
   {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{end}}</p>
-  {{if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
+  {{if not .RunsWith}}<p class="faint">It doesn't look like a web app, so there would be nothing to open.</p>
+  {{else if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="from" value="{{.From}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
   {{if and $.Owner $.Live (eq $.Live.Repo .Repo) (not $.Live.Restore)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
 </div>{{end}}{{end}}
@@ -97,21 +98,24 @@
 
 {{define "user"}}{{template "top" .}}
 <header class="intro">
-  <h1>How many repos did you star to try later?</h1><p>Type a GitHub username to see everything that person starred, and which of those the agent could try. This only looks. Nothing is installed or run.</p>
+  <h1>How many repos did you star to try later?</h1><p>Type a GitHub username to see everything that person starred, and which of those the agent could try.{{if not .Owner}} This only looks. Nothing is installed or run.{{end}}</p>
   <form class="tools" action="/user">
     <input class="input input-lg" name="name" value="{{.Who}}" placeholder="GitHub username" aria-label="GitHub username" required maxlength="39" autocapitalize="none" autocomplete="off" spellcheck="false">
     <button class="btn btn-primary btn-lg">Show the stars</button>
   </form>
 </header>
-{{if .Who}}<div id="tiles" hx-get="/user/stars?name={{.Who}}" hx-trigger="load" hx-swap="outerHTML" aria-live="polite"><p class="faint"><span class="pulse"></span> Reading the stars of {{.Who}}. This can take half a minute.</p></div>{{end}}
+<div class="split">
+  {{if .Who}}<div id="tiles" hx-get="/user/stars?name={{.Who}}" hx-trigger="load" hx-swap="outerHTML" aria-live="polite"><p class="faint"><span class="pulse"></span> Reading the stars of {{.Who}}. This can take half a minute.</p></div>{{end}}
+  <aside id="panel" aria-live="polite"></aside>
+</div>
 {{template "bottom" .}}{{end}}
 
 {{define "stars"}}<div id="tiles">{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
 {{- if .Years}}<p>{{if .Cut}}These are the newest {{many .Stars "public repo"}} that <a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> starred, going back to {{date .Since}}.
 {{- else}}<a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> has starred {{many .Stars "public repo"}} since {{date .Since}}.{{end}} <b>{{.Fits}}</b> of them look like a web app the agent could try.</p>
-<p class="faint">Each square is one repo, by the year it was starred. The coloured ones could be tried. Pick one to see it on GitHub.</p>{{end}}{{range .Years}}
+<p class="faint">Each square is one repo, by the year it was starred. The coloured ones could be tried. Pick one to {{if .Owner}}try it{{else}}see it on GitHub{{end}}.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
-{{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{if .RunsWith}}, could be tried{{end}}"></a>{{end -}}
+{{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{if .RunsWith}}, could be tried{{end}}"{{if $.Owner}} hx-get="/star?repo={{.Repo}}&from={{$.Who}}" hx-target="#panel" hx-swap="innerHTML show:window:none"{{end}}></a>{{end -}}
 </div></section>{{end}}</div>{{end}}
 
 {{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
@@ -142,10 +146,10 @@
   {{end}}
   {{if and $.Owner $.CanTry (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-secondary btn-lg">Try it again</button></form>{{end}}
 </div>
-{{if and $.Owner (not .Ended.IsZero)}}<div class="visitors">
+{{if and $.Owner (not .Ended.IsZero)}}{{if not .From}}<div class="visitors">
   {{if or .Published (eq .Outcome "failed") (eq .Outcome "needs-secret") .Decision}}{{if ne .Outcome "broke-us"}}<form method="post" action="/publish"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .Published}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .Published}}Remove from the replay{{else}}Add to the replay{{end}}</button></form>{{end}}{{end}}
   {{if and $.Canopen (eq .Decision "keep")}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Hide it from visitors{{else}}Let visitors open it{{end}}</button></form>{{end}}
-</div>
+</div>{{end}}
 {{if and $.Canopen (eq .Decision "keep")}}{{if .Backup.Saved.IsZero}}<p class="faint">A backup is being saved to Box. If that fails, the next nightly run tries again.</p>
 {{else}}<details class="session"><summary>Archive to Box</summary><p>This deletes the computer it runs on. Anything you saved inside the app is lost. The app itself can be restored from its backup in Box.</p>
   <form method="post" action="/archive"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Archive</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
@@ -160,7 +164,7 @@
   <div class="words">
     {{if .Decision}}<p class="done">{{if $.Archived}}Archived.{{else if eq .Decision "keep"}}Kept.{{else}}Discarded. It is deleted at the start of the next nightly run.{{end}}</p>{{end}}
     <h1>{{.Name}}</h1>
-    <p class="wait">Starred {{many .Waited "day"}} before it was tried. It took the agent {{took (.Ended.Sub .Started)}}.</p>
+    <p class="wait">{{with .From}}{{.}} starred it{{else}}Starred{{end}} {{many .Waited "day"}} before it was tried. It took the agent {{took (.Ended.Sub .Started)}}.</p>
     <p class="review">{{.Review}}</p>
     {{template "buttons" $}}
     {{template "session" $}}
