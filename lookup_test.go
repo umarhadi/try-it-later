@@ -71,8 +71,15 @@ func TestAVisitorLooksSomebodyUp(t *testing.T) {
 	if asked != lookupsPerHour {
 		t.Fatalf("asked GitHub %d times", asked)
 	}
+	if err := a.Store.ForgetLookups(); err != nil {
+		t.Fatal(err)
+	}
+	sees("/user/stars?name=fan", "Too many") // forgotten, and still counted
 	later := time.Now().Add(61 * time.Minute)
 	if _, err := a.Store.StartLookup("x", lookupsPerHour, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.exec(`UPDATE lookups SET stars = '[]' WHERE who = 'fan'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := a.Store.Lookup("fan", time.Now().Add(25*time.Hour)); ok || err != nil {
@@ -103,8 +110,8 @@ func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
 	if page := b.get("/star?repo=b/app&from=Fan"); !strings.Contains(page, "Try it now") || !strings.Contains(page, "Fan starred it 3 years ago") {
 		t.Fatalf("got %s", page)
 	}
-	if page := b.get("/star?repo=b/lib&from=Fan"); strings.Contains(page, "Try it now") {
-		t.Fatalf("a library can be tried: %s", page)
+	if page := b.get("/star?repo=b/lib&from=Fan"); !strings.Contains(page, "only a guess") || !strings.Contains(page, "Try it anyway") {
+		t.Fatalf("the guess has the last word: %s", page)
 	}
 	for _, no := range []url.Values{{"repo": {"b/app"}}, {"repo": {"b/app"}, "from": {"other"}}, {"repo": {"x/y"}, "from": {"Fan"}}} {
 		if w := b.send("POST", "/try", no); w.Code != 400 {
@@ -145,5 +152,29 @@ func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
 	}
 	if page := b.get("/replay/data.json"); strings.Contains(page, "b/app") {
 		t.Fatal("it is in the Replay")
+	}
+}
+
+func TestTheOwnerReadsTheStarsAgain(t *testing.T) {
+	a := newApp(t, newFly(t), says(claimsWorks), star("old/app"))
+	var down error
+	a.Stars = func(context.Context, string) ([]Star, error) { return []Star{star("new/app")}, down }
+	b := newBrowser(t, a)
+	if w := b.send("POST", "/refresh", nil); w.Code != 403 {
+		t.Fatalf("a Visitor got %d", w.Code)
+	}
+	b.signIn()
+	if w := b.send("POST", "/refresh", nil); w.Header().Get("Location") != "/repos?say=read" {
+		t.Fatalf("went to %q", w.Header().Get("Location"))
+	}
+	if page := b.get("/repos"); !strings.Contains(page, "new/app") || strings.Contains(page, "old/app") {
+		t.Fatalf("got %s", page)
+	}
+	down = errors.New("GitHub answered 502")
+	if w := b.send("POST", "/refresh", nil); w.Header().Get("Location") != "/repos?say=unread" {
+		t.Fatalf("went to %q", w.Header().Get("Location"))
+	}
+	if page := b.get("/repos"); !strings.Contains(page, "new/app") {
+		t.Fatal("the list from before is gone")
 	}
 }

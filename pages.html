@@ -65,6 +65,7 @@
     <input class="input input-lg" type="search" name="find" value="{{.Find}}" placeholder="Search, like chat or budget" aria-label="Search the repos"
       hx-get="/tiles?kind={{.Kind}}{{if .Kept}}&amp;kept=1{{end}}" hx-trigger="input changed delay:250ms, search" hx-target="#tiles" hx-swap="outerHTML">
     {{if and .Owner (not .Live) (not .Kept)}}<form method="post" action="/night"><button class="btn btn-primary btn-lg">Start a run now</button></form>{{end}}
+    {{if and .Owner (not .Kept)}}<form class="reread" method="post" action="/refresh" hx-post="/refresh" hx-target="body" hx-disabled-elt="find button"><button class="btn btn-secondary btn-lg"><span class="pulse"></span> Read my stars again</button></form>{{end}}
   </div>
 </header>
 <div class="split">
@@ -88,8 +89,8 @@
   {{if .Review}}<p>{{.Review}}</p>{{else}}<p>{{.Line}}</p>{{end}}
   {{template "buttons" $}}
   {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{with .Kind}} It looks like a {{if eq . "web"}}web app{{else if eq . "cli"}}command line tool{{else}}library{{end}}.{{end}}{{end}}</p>
-  {{if not .RunsWith}}<p class="faint">It doesn't look like something the agent could run and show here.</p>
-  {{else if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="from" value="{{.From}}"><button class="btn btn-primary btn-lg">Try it now</button></form>{{end}}{{end}}
+  {{if not .RunsWith}}<p class="faint">From its files it doesn't look like an app, a command line tool or a library that runs here, so a nightly run would skip it. That is only a guess.</p>{{end}}
+  {{if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="from" value="{{.From}}"><button class="btn btn-lg {{if .RunsWith}}btn-primary">Try it now{{else}}btn-secondary">Try it anyway{{end}}</button></form>{{end}}{{end}}
   {{if and $.Owner $.Live (eq $.Live.Repo .Repo) (not $.Live.Restore)}}<div hx-get="/steps?repo={{.Repo}}" hx-trigger="load, every 3s"></div>{{else}}{{template "session" $}}{{end}}
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
 </div>{{end}}{{end}}

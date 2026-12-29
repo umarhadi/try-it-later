@@ -197,6 +197,9 @@ func (s *Store) SaveLookup(id int64, stars []Star) error {
 	return s.exec(`UPDATE lookups SET stars = ? WHERE rowid = ?`, string(found), id)
 }
 
+// ForgetLookups drops the answers, but still counts them for the hour.
+func (s *Store) ForgetLookups() error { return s.exec(`UPDATE lookups SET stars = ''`) }
+
 // Pickable are the Stars a Night may choose from.
 func (s *Store) Pickable() ([]Star, error) {
 	stars, err := s.Stars()

@@ -39,6 +39,7 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .ledger dd { margin: 0; font-size: var(--fs-2xl); font-weight: 600; letter-spacing: -.02em; }
 .ledger .green dd { color: var(--green); } .ledger .amber dd { color: var(--amber); } .ledger .red dd { color: var(--red); }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; }
+.reread:not(.htmx-request) .pulse { display: none; }
 .tools .input { width: min(320px, 100%); }
 .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
 .kinds a { padding: 5px 10px; border-radius: var(--r-sm); color: var(--text-2); }

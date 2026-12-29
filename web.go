@@ -93,7 +93,7 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("GET /similar", s.owner(s.similar))
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
-		"/try":     s.try, "/night": s.night, "/stop": s.stop,
+		"/try":     s.try, "/night": s.night, "/stop": s.stop, "/refresh": s.refresh,
 		"/decide": s.decide, "/delete": s.delete, "/archive": s.archive, "/restore": s.restore, "/publish": s.publish, "/show": s.onShow,
 	} {
 		mux.HandleFunc("POST "+path, s.owner(h))
@@ -205,7 +205,7 @@ func (v *View) add(t Tile) {
 func (s *Site) show(w http.ResponseWriter, r *http.Request, name string, v *View) {
 	v.Page, v.Owner = name, s.door.isOwner(r)
 	if v.Say == "" {
-		v.Say = map[string]string{"busy": "Another repo is already running. One at a time.", "started": "It has started.", "gone": "That app has been deleted."}[r.URL.Query().Get("say")]
+		v.Say = map[string]string{"busy": "Another repo is already running. One at a time.", "started": "It has started.", "read": "Your stars are up to date.", "unread": "GitHub didn't give an answer, so this is the list from before.", "gone": "That app has been deleted."}[r.URL.Query().Get("say")]
 	}
 	live, err := s.nowRunning()
 	if err != nil {
@@ -621,6 +621,18 @@ func (s *Site) night(w http.ResponseWriter, r *http.Request) {
 	s.begin(w, r, "/repos?say=started", func(ctx context.Context, ready func()) error {
 		return s.App.Night(ctx, true, ready)
 	})
+}
+
+// refresh reads the Owner's Stars now, which takes about half a minute. Every Night does it too.
+func (s *Site) refresh(w http.ResponseWriter, r *http.Request) {
+	s.reads.Lock()
+	defer s.reads.Unlock()
+	say := "read"
+	if err := s.App.Refresh(r.Context()); err != nil {
+		log.Printf("reading the Stars: %v", err)
+		say = "unread"
+	}
+	http.Redirect(w, r, "/repos?say="+say, http.StatusSeeOther)
 }
 
 func (s *Site) stop(w http.ResponseWriter, r *http.Request) {

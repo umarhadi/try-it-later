@@ -78,6 +78,9 @@ func run(ctx context.Context, dir, base, model string, args []string) error {
 		if err := a.Refresh(ctx); err != nil {
 			return err
 		}
+		if err := store.ForgetLookups(); err != nil { // deploy.sh runs this, and a new version may judge repos differently
+			return err
+		}
 		all, err := store.Stars()
 		if err != nil {
 			return err

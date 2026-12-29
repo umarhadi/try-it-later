@@ -6,7 +6,7 @@ Every night it picks old stars, gets them running on a clean [Fly.io Sprite](htt
 
 Somebody already built these things. They only needed someone to try them.
 
-**Being built for [Hack-mas 2026](https://fly.io/hackmas/), so expect rough edges.** The code and its tests are here. It had its first real night on 28 December. It stopped at an app whose only page was a setup screen asking for a GitHub registration, and called that a success. The agent is now told that such a page doesn't count.
+**Built for [Hack-mas 2026](https://fly.io/hackmas/)**, on Fly.io Sprites with the GitHub, Box, Pinecone and Deepgram connectors. It is young, and it shows. The first run stopped at an app whose only page asked for a GitHub registration, and called that a success. The second ended after a minute, because my Claude plan had reached its limit. So the agent now knows that such a page doesn't count, and it runs on Claude Haiku, the smallest model.
 
 ## How it works
 
@@ -18,9 +18,9 @@ Two kinds of Sprite, and only one of them is trusted.
 | Runs | The dashboard, the timer, Claude Code | A stranger's code |
 | Holds | The connectors, the Claude login, a token that only works on `bench-` Sprites | Nothing worth stealing |
 
-1. **A timer wakes the control plane** at 01:00. Stars are read through the GitHub connector, so there is no GitHub key on the Sprite. Private repos are dropped before anything is stored.
+1. **A timer wakes the control plane** at 01:00. Stars are read through the GitHub connector, so there is no GitHub key on the Sprite. Private repos are dropped before anything is stored. A button on the dashboard reads the stars again at any other time.
 2. **Code picks a star** at random from those with files that could run: a web app, a command line tool or a library. Lists, courses, plugins, phone apps and whatever needs a graphics card are left out.
-3. **Claude Code gets it running.** Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
+3. **Claude Code gets it running**, with the Haiku model. Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. Deepgram reads the agent's review aloud, so I can listen to it over coffee. If not, that Sprite is destroyed and the next star gets its turn, up to five.
 6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. One click restores it on a new Sprite, by code alone, and checks it as strictly as the first time.
@@ -39,7 +39,7 @@ Every failure is counted on the dashboard too.
 
 For all four, code opens the page before and after a sleep. The terminal and the code page are for me only, since anyone who opens them can run anything on that Sprite. They hold no secrets, but their address is only hard to guess, not locked.
 
-**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. Visitors only look. Signed in, I can also have the agent try one of them. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
+**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. Visitors only look. Signed in, I can also have the agent try one of them, even one that the code would skip, since it only guesses from the names of files. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
 
 ## Run your own
 
@@ -64,7 +64,7 @@ go run . serve                                  # the dashboard, on localhost:80
 
 - "Works" means that the page opens and shows something. It doesn't mean that every button does.
 - A tool that passes has done one example. A library's example was picked by the agent, not by its authors.
-- No phone or desktop apps, nothing over 100 MB, and nothing that needs a graphics card.
+- A night skips phone and desktop apps, repos over 100 MB, and whatever needs a graphics card. I can still ask for one by hand, but it will rarely work.
 - Nothing that needs a real account or API key. It says so and moves on.
 - A Bench can reach GitHub and package registries, because the apps need them. That is why it holds nothing worth stealing.
 
