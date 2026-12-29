@@ -140,7 +140,7 @@ type View struct {
 	Say      string // a message about what was just asked
 	Live     *Live
 	Ledger   Ledger
-	Stars    int // Eligible or tried
+	Stars    int // all of them
 	Kept     bool
 	Kind     string // only the repos of this kind
 	Find     string
@@ -160,7 +160,7 @@ type View struct {
 	Frame    string
 	CanTry   bool
 	Who      string // the GitHub user whose Stars are shown
-	Fits     int    // how many of those are Eligible
+	Fits     int    // how many of those are Eligible, or were tried
 	PerKind  map[string]int
 	Since    time.Time // when the oldest of them was starred
 	Cut      bool      // there may be older ones
@@ -292,7 +292,7 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 			latest[t.Repo] = t
 		}
 	}
-	v := &View{Ledger: ledger, Kept: r.FormValue("kept") != "", Kind: r.FormValue("kind"), Find: clip(r.FormValue("find"), 80)}
+	v := &View{Ledger: ledger, Stars: len(stars), Kept: r.FormValue("kept") != "", Kind: r.FormValue("kind"), Find: clip(r.FormValue("find"), 80)}
 	find := strings.ToLower(v.Find)
 	public := map[string]bool{}
 	for _, x := range stars {
@@ -310,7 +310,7 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 		if x.RunsWith == "" && t == nil {
 			continue
 		}
-		v.Stars++
+		v.Fits++
 		if v.Kept && (t == nil || t.Decision != keep) {
 			continue
 		}

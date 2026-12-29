@@ -48,7 +48,7 @@
 {{define "repos"}}{{template "top" .}}
 <header class="intro">
   {{if .Kept}}<h1>Kept apps</h1><p>The apps I decided to keep. They sleep until someone opens them.</p>
-  {{else}}<h1>{{.Stars}} GitHub repos I starred to try later.</h1><p>Every night an AI agent installs a few of them, each on a clean cloud computer, until one works. In the morning I open it, and keep it or discard it.</p>
+  {{else}}<h1>I starred {{.Stars}} GitHub repos to try later.</h1><p>{{.Fits}} of them look like something that could run here. Every night an AI agent installs a few, each on a clean cloud computer, until one works. In the morning I open it, and keep it or discard it.</p>
   {{with .Ledger}}{{if .Tryouts}}<dl class="ledger">
     <div><dt>{{if eq .Nights 1}}Nightly run{{else}}Nightly runs{{end}}{{if .ByHand}} ({{.ByHand}} started by hand){{end}}</dt><dd>{{.Nights}}</dd></div>
     <div><dt>Repos tried</dt><dd>{{.Tryouts}}</dd></div>

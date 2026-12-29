@@ -1,6 +1,6 @@
 # Try It Later
 
-I have starred 865 GitHub repos and tried almost none of them. This agent tries them for me.
+I have starred more than 860 GitHub repos and tried almost none of them. This agent tries them for me.
 
 Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is something live to keep or discard. Nothing was installed on my laptop.
 

@@ -158,7 +158,7 @@ func TestTheOwnerTriesSomebodyElsesStar(t *testing.T) {
 func TestTheOwnerReadsTheStarsAgain(t *testing.T) {
 	a := newApp(t, newFly(t), says(claimsWorks), star("old/app"))
 	var down error
-	a.Stars = func(context.Context, string) ([]Star, error) { return []Star{star("new/app")}, down }
+	a.Stars = func(context.Context, string) ([]Star, error) { return []Star{star("new/app"), {Repo: "new/list"}}, down }
 	b := newBrowser(t, a)
 	if w := b.send("POST", "/refresh", nil); w.Code != 403 {
 		t.Fatalf("a Visitor got %d", w.Code)
@@ -167,7 +167,7 @@ func TestTheOwnerReadsTheStarsAgain(t *testing.T) {
 	if w := b.send("POST", "/refresh", nil); w.Header().Get("Location") != "/repos?say=read" {
 		t.Fatalf("went to %q", w.Header().Get("Location"))
 	}
-	if page := b.get("/repos"); !strings.Contains(page, "new/app") || strings.Contains(page, "old/app") {
+	if page := b.get("/repos"); !strings.Contains(page, "new/app") || strings.Contains(page, "old/app") || !strings.Contains(page, "I starred 2 GitHub repos to try later.</h1><p>1 of them") {
 		t.Fatalf("got %s", page)
 	}
 	down = errors.New("GitHub answered 502")
