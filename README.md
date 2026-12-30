@@ -6,6 +6,8 @@ Every night it picks old stars, gets them running on a clean [Fly.io Sprite](htt
 
 Somebody already built these things. They only needed someone to try them.
 
+**[Watch the replay](https://try-it-later-b7syy.sprites.app)**, no sign-in needed. The Sprite may be asleep, so the first page can take a few seconds.
+
 **Built for [Hack-mas 2026](https://fly.io/hackmas/)**, on Fly.io Sprites with the GitHub, Box, Pinecone and Deepgram connectors. It is young, and it shows. The first run stopped at an app whose only page asked for a GitHub registration, and called that a success. The second ended after a minute, because my Claude plan had reached its limit. So the agent now knows that such a page doesn't count, and it runs on Claude Haiku, the smallest model.
 
 ## How it works
