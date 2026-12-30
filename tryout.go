@@ -368,7 +368,7 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 		return "", "", err
 	}
 	t.Port, t.Review = answer.Port, everyday(clip(answer.Review, 1200))
-	if name := clip(answer.Name, 60); name != "" {
+	if name := clip(strings.TrimSuffix(answer.Name, " ("+t.Repo+")"), 60); name != "" {
 		t.Name = name
 	}
 	for _, l := range answer.Lessons[:min(3, len(answer.Lessons))] {

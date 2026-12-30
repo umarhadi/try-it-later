@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
-<title>Try It Later</title>
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+<title>{{with .Heading}}{{.}} · {{end}}Try It Later</title>
 <link rel="icon" href="/static/replay/icon.svg">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono&display=swap">
 <link rel="stylesheet" href="/static/replay/gr8r.css">
@@ -14,22 +14,22 @@
 <script src="/static/app.js" defer></script>
 </head>{{end}}
 
-{{define "top"}}{{template "head"}}<body class="framed">
+{{define "top"}}{{template "head" .}}<body hx-boost="true"><div class="framed">
 <nav class="side">
-  <a class="brand" href="/">Try It Later</a>
+  <a class="brand" href="/" hx-boost="{{.Owner}}">Try It Later</a>
   {{template "links" .}}
   <span class="gap"></span>
-  {{if .Owner}}<form method="post" action="/signout"><button>Sign out</button></form>{{else}}<a href="/signin">Sign in</a>{{end}}
+  {{if .Owner}}<form method="post" action="/signout" hx-boost="false"><button>Sign out</button></form>{{else}}<a href="/signin" hx-boost="false">Sign in</a>{{end}}
 </nav>
 <main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}{{end}}
 
 {{define "links"}}{{if .Owner}}<a href="/today"{{if eq .Page "today"}} aria-current="page"{{end}}>Today</a>{{end}}
-  <a href="/replay/">Replay</a>
+  <a href="/replay/" hx-boost="false">Replay</a>
   <a href="/repos"{{if and (eq .Page "repos") (not .Kept)}} aria-current="page"{{end}}>All repos</a>
   <a href="/repos?kept=1"{{if and (eq .Page "repos") .Kept}} aria-current="page"{{end}}>Kept apps</a>
   <a href="/user"{{if eq .Page "user"}} aria-current="page"{{end}}>Look up a user</a>{{end}}
 
-{{define "bottom"}}</main>{{template "live" .}}</body></html>{{end}}
+{{define "bottom"}}</main>{{template "live" .}}</div></body></html>{{end}}
 
 {{define "live"}}{{with .Live}}<aside class="live" id="live" hx-get="/live" hx-trigger="every 3s" hx-swap="outerHTML">
   <span class="pulse"></span>
@@ -76,16 +76,16 @@
 {{template "bottom" .}}{{end}}
 
 {{define "tiles"}}<div id="tiles">{{with .Alive}}<section>{{if not $.Kept}}<h2>Working apps</h2>{{end}}<div class="alive{{if $.Kept}} large{{end}}">
-{{- range .}}<a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"><img src="/shots/{{.T.Shot}}" alt="" loading="lazy"><b>{{.T.Name}}</b><span>starred {{ago .T.Starred}}{{if .Archived}}, archived in Box{{end}}</span>{{if $.Kept}}<p>{{.T.Line}}</p>{{end}}</a>{{end -}}
+{{- range .}}<a href="{{$.StarURL .Repo}}" hx-push-url="{{$.StarURL .Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"><img src="/shots/{{.T.Shot}}" alt="" loading="lazy"><b>{{.T.Name}}</b><span>starred {{ago .T.Starred}}{{if .Archived}}, archived in Box{{end}}</span>{{if $.Kept}}<p>{{.T.Line}}</p>{{end}}</a>{{end -}}
 </div></section>{{end}}{{if .Years}}<p class="faint">Each square is one repo, by the year I starred it. Pick one to see what happened. Green ones work, amber ones need an account or key, and grey ones haven't been tried yet.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
-{{- range .Tiles}}<a href="/repos?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"></a>{{end -}}
+{{- range .Tiles}}<a href="{{$.StarURL .Repo}}" hx-push-url="{{$.StarURL .Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"></a>{{end -}}
 </div></section>{{end}}{{if .Found}}<section class="more"><ul>
-{{- range .Found}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a>{{with .T}}{{template "badge" .}} {{end}}{{.Description}}</li>{{end -}}
+{{- range .Found}}<li><a href="{{$.StarURL .Repo}}" hx-push-url="{{$.StarURL .Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a>{{with .T}}{{template "badge" .}} {{end}}{{.Description}}</li>{{end -}}
 </ul></section>{{end}}{{if not (or .Years .Alive .Found)}}<p class="faint">{{if and .Kept (not .Find)}}No kept apps yet.{{else if .Kept}}Nothing found.{{else}}No name or description has that word.{{end}}</p>{{end}}
 {{if and .Find (not .Kept)}}<div hx-get="/similar?find={{urlquery .Find}}" hx-trigger="load delay:400ms"></div>{{end}}</div>{{end}}
 
-{{define "star"}}{{with .Star}}<div class="card">
+{{define "star"}}{{if eq .Page "star"}}<title>{{.Heading}} · Try It Later</title>{{end}}{{with .Star}}<div class="card">
   {{with $.T}}{{if .Shot}}<img class="big" src="/shots/{{.Shot}}" alt="What {{.Name}} looks like">{{end}}
   <h2>{{.Name}} {{template "badge" .}} {{template "kind" .}}</h2>
   <p class="faint">{{template "waited" .}} {{if .Ended.IsZero}}Being tried now.{{else}}Tried {{day .Started}} in {{took (.Ended.Sub .Started)}}.{{end}}</p>
@@ -100,7 +100,7 @@
 </div>{{end}}{{end}}
 
 {{define "similar"}}{{if .Similar}}<section class="more"><h2>Close in meaning <small>found with Pinecone</small></h2><ul>
-{{- range .Similar}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a> {{.Description}}</li>{{end -}}
+{{- range .Similar}}<li><a href="{{$.StarURL .Repo}}" hx-push-url="{{$.StarURL .Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a> {{.Description}}</li>{{end -}}
 </ul></section>{{end}}{{end}}
 
 {{/* ---------- somebody else's stars ---------- */}}
@@ -152,7 +152,7 @@
   {{if .Review}}<button type="button" class="btn btn-secondary btn-lg" data-listen="{{.Review}}" data-voice="/voice/{{.ID}}.mp3">Listen</button>{{end}}
   {{if and $.Owner $.Canopen}}
     {{if .Decision}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value=""><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Undo</button></form>
-      {{if eq .Decision "discard"}}<form method="post" action="/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Delete now</button></form>{{end}}
+      {{if eq .Decision "discard"}}<form method="post" action="/delete" data-confirm="Delete {{.Name}}?" data-about="Its computer is deleted, with everything saved in it. This can't be undone." data-yes="Delete it"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Delete now</button></form>{{end}}
     {{else}}<form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value="keep"><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Keep</button></form>
       <form method="post" action="/decide"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="what" value="discard"><input type="hidden" name="back" data-here><button class="btn btn-secondary btn-lg">Discard</button></form>{{end}}
   {{end}}
@@ -166,11 +166,11 @@
 </div>{{end}}
 {{if and $.Canopen (eq .Decision "keep")}}{{if .Backup.Saved.IsZero}}<p class="faint">A backup is being saved to Box. If that fails, the next nightly run tries again.</p>
 {{else}}<details class="session"><summary>Archive to Box</summary><p>This deletes the computer it runs on. What you saved in the app goes to Box first, and comes back when you restore it. It takes about a minute.</p>
-  <form method="post" action="/archive" data-wait="Saving it to Box"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><p><label><input type="checkbox" name="lose" value="1"> Archive it even without what I saved</label></p><button class="btn btn-danger-ghost btn-lg">Archive</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
+  <form method="post" action="/archive" data-wait="Saving it to Box"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><p><label><input type="checkbox" name="lose" value="1" data-confirm="Archive {{.Name}} without what you saved?" data-about="The app can be restored from Box. What can't go along is gone for good." data-yes="Archive it"> Archive it even without what I saved</label></p><button class="btn btn-danger-ghost btn-lg">Archive</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
 
 {{/* ---------- today ---------- */}}
 
-{{define "today"}}{{template "head"}}<body class="today"{{with .T}}{{with .Accent}} style="--tint: {{.}}"{{end}}{{end}}>
+{{define "today"}}{{template "head" .}}<body hx-boost="true"><div class="today"{{with .T}}{{with .Accent}} style="--tint: {{.}}"{{end}}{{end}}>
 <header><p>{{with .T}}{{day .Ended}}{{else}}Today{{end}}</p><nav>{{template "links" .}}</nav></header>
 <main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
 {{with .T}}<article>
@@ -189,11 +189,11 @@
 </article>{{else}}<div class="empty"><h1>No working app yet.</h1><p>{{if .Live}}The agent is trying a repo right now.{{else}}The next nightly run will look for one.{{end}}</p><a class="btn btn-primary btn-lg" href="/repos">See all repos</a></div>{{end}}
 {{if .Others}}<section class="more"><h2>Also tried in that run</h2><ul>{{range .Others}}<li><a href="/repos?star={{.Repo}}">{{.Name}}</a> {{.Line}}</li>{{end}}</ul></section>{{end}}
 {{if .Earlier}}<section class="more"><h2>Earlier apps</h2><ul>{{range .Earlier}}<li><a href="/today?id={{.ID}}">{{.Name}}</a> {{day .Ended}}{{with .Decision}}, {{if eq . "keep"}}kept{{else}}discarded{{end}}{{else}}{{if .Bench}}, not decided yet{{end}}{{end}}</li>{{end}}</ul></section>{{end}}
-</main>{{template "live" .}}</body></html>{{end}}
+</main>{{template "live" .}}</div></body></html>{{end}}
 
 {{/* ---------- using an app ---------- */}}
 
-{{define "app"}}{{template "head"}}<body class="using">
+{{define "app"}}{{template "head" .}}<body hx-boost="true"><div class="using">
 {{with .T}}<header>
   <a class="btn btn-ghost" href="{{if $.Owner}}/today?id={{.ID}}{{else}}/repos?star={{.Repo}}{{end}}">Back</a>
   <b>{{.Name}}</b><span class="faint">by <a class="link" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}}</a>, on its own Fly.io Sprite</span>
@@ -205,18 +205,18 @@
 </ul><p class="faint">Paste them in the terminal. The first one has already run.</p></section>{{end}}
 <div id="app" hx-get="/app/frame?id={{.ID}}" hx-trigger="load"><p class="wake" role="status"><span class="pulse"></span> Waking {{.Name}}. It was asleep, so this can take 20 seconds.</p></div>
 {{else}}<p class="wake">{{if $.Archived}}This app is archived. Go back to restore it from Box.{{else}}This app has been deleted, so it can't be opened.{{end}}</p>{{end}}{{end}}
-</body></html>{{end}}
+</div></body></html>{{end}}
 
 {{/* The sandbox leaves out top navigation, so a stranger's app can't move the dashboard to another page. */}}
 {{define "frame"}}{{with .T}}{{if eq $.Frame "frame"}}<iframe src="{{.URL}}/" title="{{.Name}}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock" allow="fullscreen; autoplay; gamepad"></iframe>
 {{else if eq $.Frame "tab"}}<p class="wake">{{.Name}} is awake, but it doesn't want to be shown inside another page. <a class="btn btn-primary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></p>
 {{else}}<p class="wake">{{.Name}} didn't answer. Press Reload to try once more.</p>{{end}}{{end}}{{end}}
 
-{{define "signin"}}{{template "head"}}<body class="door"><form method="post" action="/signin">
+{{define "signin"}}{{template "head" .}}<body><div class="door"><form method="post" action="/signin">
   <h1>Sign in</h1><p class="faint">Only the owner can start runs, and keep or discard apps. Everyone else can look around.</p>
   {{with .Say}}<p class="say" role="alert">{{.}}</p>{{end}}
   <input type="text" name="username" value="owner" autocomplete="username" hidden>
   <label>Password <input class="input input-lg" type="password" name="password" autocomplete="current-password" required autofocus></label>
   <button class="btn btn-primary btn-lg">Sign in</button>
   <p><a class="link faint" href="/repos">Continue without signing in</a></p>
-</form></body></html>{{end}}
+</form></div></body></html>{{end}}

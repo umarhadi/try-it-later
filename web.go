@@ -169,6 +169,36 @@ type View struct {
 	Oldest   []Star    // the first of those that could run
 }
 
+// Heading names the page in the browser's tab and history.
+func (v *View) Heading() string {
+	switch {
+	case v.Star != nil:
+		return v.Star.Repo
+	case v.T != nil:
+		return v.T.Name
+	case v.Kept:
+		return "Kept apps"
+	case v.Who != "":
+		return "Stars of " + v.Who
+	}
+	return map[string]string{"today": "Today", "repos": "All repos", "user": "Look up a user", "signin": "Sign in"}[v.Page]
+}
+
+// StarURL opens a Star beside the list that is shown now.
+func (v *View) StarURL(repo string) string {
+	q := url.Values{"star": {repo}}
+	if v.Kept {
+		q.Set("kept", "1")
+	}
+	if v.Kind != "" {
+		q.Set("kind", v.Kind)
+	}
+	if v.Find != "" {
+		q.Set("find", v.Find)
+	}
+	return "/repos?" + q.Encode()
+}
+
 type Live struct {
 	Repo, Say string
 	For       time.Duration
@@ -441,7 +471,7 @@ func (s *Site) live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if l == nil { // it has ended, so the page has something new to show
-		w.Header().Set("HX-Refresh", "true")
+		w.Header().Set("HX-Trigger", "ended")
 		return
 	}
 	s.show(w, r, "live", &View{})
@@ -497,7 +527,8 @@ func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(r.FormValue("find")) == "" || !s.door.isOwner(r) && !s.asked.allow(searchesPerHour, time.Now()) {
 		return // the plain results are on the page already
 	}
-	hits, err := search(r.Context(), starsSpace, clip(r.FormValue("find"), 80), 10)
+	v.Find = clip(r.FormValue("find"), 80)
+	hits, err := search(r.Context(), starsSpace, v.Find, 10)
 	if err != nil {
 		log.Printf("searching by meaning: %v", err)
 	}
@@ -750,7 +781,7 @@ func (s *Site) archive(w http.ResponseWriter, r *http.Request) {
 		go s.sendBackups()
 		http.Error(w, "Its backup in Box isn't complete, so nothing was deleted. The backup is being saved again.", http.StatusConflict)
 	case errors.Is(err, errDataStays):
-		http.Error(w, "Nothing was deleted, because "+err.Error()+". Go back and tick the box if you don't need it.", http.StatusConflict)
+		http.Error(w, "Nothing was deleted, because "+err.Error()+". Tick the box if you don't need it.", http.StatusConflict)
 	default:
 		s.oops(w, err)
 	}

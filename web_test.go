@@ -409,3 +409,30 @@ func TestAgo(t *testing.T) {
 		}
 	}
 }
+
+func TestMovingWithoutReloading(t *testing.T) {
+	claim := claimsWorks
+	claim.Name = "Hello (a/b)" // the repo is beside the name already
+	a := newApp(t, newFly(t), says(claim), star("a/b"))
+	x := try(t, a, "a/b")
+	b := newBrowser(t, a)
+	b.signIn()
+	for path, want := range map[string]string{
+		"/today":           "<title>Hello · Try It Later</title>",
+		"/repos":           "<title>All repos · Try It Later</title>",
+		"/repos?kept=1":    "<title>Kept apps · Try It Later</title>",
+		"/star?repo=a/b":   "<title>a/b · Try It Later</title>", // htmx puts it in the tab
+		"/tiles?find=hell": `hx-push-url="/repos?find=hell&amp;star=a%2Fb"`,
+	} {
+		if page := b.get(path); !strings.Contains(page, want) {
+			t.Errorf("%s doesn't have %s", path, want)
+		}
+	}
+	b.send("POST", "/decide", form(x, "what", discard))
+	if page := b.get("/today?id=1"); !strings.Contains(page, `action="/delete" data-confirm="Delete Hello?"`) {
+		t.Error("deleting doesn't ask first")
+	}
+	if w := b.send("GET", "/live", nil); w.Header().Get("HX-Trigger") != "ended" {
+		t.Error("the page isn't told that nothing runs any more")
+	}
+}

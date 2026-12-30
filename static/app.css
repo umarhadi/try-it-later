@@ -12,7 +12,22 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .say { padding: 10px 14px; border-radius: var(--r); background: var(--accent-soft); }
 .pulse { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite alternate; }
 @keyframes pulse { to { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .pulse, .tile.running { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .tile.running, .sure[open] { animation: none; } }
+
+/* only when moving to another page takes noticeably long */
+body:has(a.htmx-request, form.htmx-request)::before { content: ''; position: fixed; z-index: 9; inset: 0 0 auto; height: 2px; background: var(--accent); transform-origin: left; animation: along 8s .2s cubic-bezier(.1, .7, .3, 1) both; }
+@keyframes along { from { transform: scaleX(0); } to { transform: scaleX(.95); } }
+
+.sure { width: min(420px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-pop); }
+.sure[open] { animation: up .18s ease-out; }
+.sure::backdrop { background: #0006; }
+.sure form { display: grid; gap: 10px; }
+.sure h2 { font-size: var(--fs-xl); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.sure p { color: var(--text-2); }
+.btn-danger { background: #b23c30; color: #fff; }
+.btn-danger:hover { background: #9c342a; }
+.sure .buttons { justify-content: end; margin-top: 8px; }
+@keyframes up { from { opacity: 0; transform: translateY(8px); } }
 
 /* shell */
 .framed { min-height: 100vh; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
@@ -74,11 +89,11 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 /* buttons and what the agent did */
 .buttons, .visitors { display: flex; flex-wrap: wrap; gap: 8px; }
 .visitors { margin-left: -11px; }
-.session summary { cursor: pointer; color: var(--text-2); }
+.session summary { cursor: pointer; padding: 4px 0; color: var(--text-2); }
 .steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: var(--fs); }
 .steps li { padding-left: 12px; border-left: 2px solid var(--green); }
 .steps .bad { border-color: var(--red); } .steps .busy { border-color: var(--accent); }
-.steps time { color: var(--text-3); }
+.steps time { color: var(--text-2); }
 .steps pre { max-height: 260px; overflow: auto; margin: 6px 0; padding: 10px; border-radius: var(--r-sm); background: var(--sunken); font: var(--fs-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* the Today page takes its colour from the app */
@@ -90,6 +105,7 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
 .today article { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
 .window { display: block; border-radius: 16px; overflow: hidden; background: var(--surface); box-shadow: 0 30px 60px -24px color-mix(in oklab, var(--tint) 60%, #0008), 0 0 0 1px color-mix(in oklab, var(--tint) 35%, transparent); }
 .window img { display: block; width: 100%; }
+.today .btn-danger-ghost { color: color-mix(in oklab, var(--red) 70%, var(--text)); }
 .words { display: grid; gap: 14px; overflow-wrap: anywhere; }
 .words h1, .empty h1 { font-size: clamp(32px, 4.6vw, 58px); line-height: 1.02; letter-spacing: -.04em; font-weight: 600; }
 .wait { color: var(--text-2); }
@@ -124,7 +140,8 @@ h1, h2, p { margin: 0; text-wrap: pretty; }
   .side a, .side button { width: auto; white-space: nowrap; }
   .side .brand { margin: 0; }
   .gap { display: none; }
-  .card .link, .today .link, .today > header a, .more a { display: inline-block; padding: 4px 0; }
+  .today > header { flex-direction: column; gap: 6px; } .today > header nav { justify-content: start; }
+  .card .link, .door .link, .today .link, .today > header a, .more a { display: inline-block; padding: 4px 0; }
   .split, .today article { grid-template-columns: minmax(0, 1fr); }
   #panel { position: static; max-height: none; order: -1; scroll-margin-top: 12px; }
   .using:has(.examples) { grid-template: auto auto 1fr / 1fr; } .examples { max-height: 34vh; border: 0; border-bottom: 1px solid var(--border); }
