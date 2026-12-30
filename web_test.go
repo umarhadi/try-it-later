@@ -326,3 +326,52 @@ func TestFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestTodayShowsWhatCanStillBeDecided(t *testing.T) {
+	f := newFly(t)
+	a := newApp(t, f, says(claimsWorks), star("old/gone"), star("old/waits"), star("new/waits"), star("new/kept"))
+	var all []Tryout
+	for _, repo := range []string{"old/gone", "old/waits", "new/waits", "new/kept"} {
+		all = append(all, try(t, a, repo))
+	}
+	a.Store.Gone(all[0].ID) // deleted without deciding
+	a.Store.Decide(all[3].ID, keep, time.Now())
+	b := newBrowser(t, a)
+	b.signIn()
+	for _, want := range []string{"new/waits", "old/waits", "new/kept"} { // the last one because nothing is left to decide
+		if page := b.get("/today"); !strings.Contains(page, `href="https://github.com/`+want+`"`) {
+			t.Fatalf("it doesn't show %s", want)
+		}
+		for _, x := range all {
+			if x.Repo == want {
+				a.Store.Decide(x.ID, discard, time.Now())
+			}
+		}
+	}
+}
+
+func TestTheReplaySaysWhoStartedARun(t *testing.T) {
+	for _, byHand := range []bool{true, false} {
+		a := newApp(t, newFly(t), says(Answer{Claim: needsSecret}), star("a/b"))
+		a.Night(t.Context(), byHand, func() {})
+		all, _ := a.Store.Tryouts()
+		a.Store.Publish(all[0].ID, true)
+		if r, err := a.Replay(); err != nil || len(r.Tryouts) != 1 || r.Tryouts[0].Asked || r.Tryouts[0].ByHand != byHand {
+			t.Fatalf("by hand %v: %+v, %v", byHand, r.Tryouts, err)
+		}
+	}
+}
+
+func TestASearchNamesWhatItFinds(t *testing.T) {
+	stars := []Star{star("a/chess"), star("a/other")}
+	for i := range maxFound + 1 {
+		stars = append(stars, star("many/"+strconv.Itoa(i)))
+	}
+	b := newBrowser(t, newApp(t, newFly(t), nil, stars...))
+	if page := b.get("/tiles?find=chess"); !strings.Contains(page, ">a/chess</a>") || strings.Contains(page, "a/other") {
+		t.Fatalf("got %s", page)
+	}
+	if page := b.get("/tiles?find=many"); strings.Contains(page, ">many/1</a>") || !strings.Contains(page, `class="tile"`) {
+		t.Fatal("too many to name should stay squares")
+	}
+}

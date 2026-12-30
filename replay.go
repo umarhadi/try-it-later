@@ -23,7 +23,8 @@ type ReplayItem struct {
 	Repo    string       `json:"repo"`
 	Name    string       `json:"name"`
 	Date    string       `json:"date"`
-	Asked   bool         `json:"asked"` // the Owner named this Star, so no Night picked it
+	Asked   bool         `json:"asked"`  // the Owner named this Star, so no Night picked it
+	ByHand  bool         `json:"byHand"` // a Night picked it, but the Owner started that Night
 	Starred string       `json:"starred"`
 	Kind    string       `json:"kind"`
 	Waited  int          `json:"waited"` // days
@@ -64,6 +65,10 @@ func (a *App) Replay() (Replay, error) {
 	if err != nil {
 		return out, err
 	}
+	nights, err := a.Store.Nights()
+	if err != nil {
+		return out, err
+	}
 	for _, t := range all {
 		steps, err := a.Store.Steps(t.ID)
 		if err != nil {
@@ -74,7 +79,7 @@ func (a *App) Replay() (Replay, error) {
 			return out, err
 		}
 		length := t.Ended.Sub(t.Started)
-		x := ReplayItem{Repo: t.Repo, Name: t.Name, Date: t.Started.In(home).Format("2 January 2006"), Asked: t.Night == 0, Kind: cmp.Or(t.Kind, web),
+		x := ReplayItem{Repo: t.Repo, Name: t.Name, Date: t.Started.In(home).Format("2 January 2006"), Asked: t.Night == 0, ByHand: slices.ContainsFunc(nights, func(n Night) bool { return n.ID == t.Night && n.ByHand }), Kind: cmp.Or(t.Kind, web),
 			Starred: t.Starred.In(home).Format("2 January 2006"), Waited: t.Waited(),
 			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision, Learned: learnedFrom(hints), Voice: fmt.Sprintf("../voice/%d.mp3", t.ID)}
 		if t.Shot != "" {

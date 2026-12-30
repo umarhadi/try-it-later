@@ -39,6 +39,8 @@ func (t Tryout) Archived() bool {
 var (
 	errNoBackup    = errors.New("there is no complete backup of it in Box")
 	errNotArchived = errors.New("it isn't archived")
+	errNotHere     = errors.New("it isn't a kept app with a backup and a computer")
+	errDataStays   = errors.New("what was saved in the app can't go to Box")
 )
 
 // backupCard is app.json. It goes to Box last and names every other file by its hash, so a half-saved backup is never used.
@@ -161,7 +163,108 @@ func loadBackup(ctx context.Context, t Tryout) (card backupCard, files map[strin
 	return card, files, nil
 }
 
-// Restore makes a archived Star's app again from its backup. No model is involved, and it is checked like a Tryout.
+// CanArchive is true for a kept Star that is in Box and still has its Bench.
+func (t Tryout) CanArchive() bool {
+	return t.Outcome == works && t.Decision == keep && t.Bench != "" && !t.Backup.Saved.IsZero()
+}
+
+// Archive destroys a kept Star's Bench. What the Owner saved in the app goes to Box first, unless they accept that it may be lost.
+// The whole backup is read back before anything is destroyed, because that is all that is left afterwards.
+func (a *App) Archive(ctx context.Context, id int64, lose bool) error {
+	a.boxing.Lock()
+	defer a.boxing.Unlock()
+	t, err := a.Store.Tryout(id)
+	if err != nil {
+		return err
+	}
+	if !t.CanArchive() {
+		return errNotHere
+	}
+	card, _, err := loadBackup(ctx, t)
+	if errors.Is(err, errNoBackup) {
+		return errors.Join(err, a.Store.BackupLost(id))
+	} else if err != nil {
+		return err
+	}
+	if !lose {
+		// Stopped, so that nothing is written while it is copied.
+		if err := a.Sprites.StopService(ctx, t.Bench); err != nil {
+			return err
+		}
+		defer func() { // unless the Bench is gone by then, the Owner goes on using it
+			if t.Bench != "" {
+				after, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer done()
+				if err := a.Sprites.StartService(after, t.Bench); err != nil {
+					log.Printf("starting %s again: %v", t.Repo, err)
+				}
+			}
+		}()
+		if err := a.saveData(ctx, t, card); err != nil {
+			return err
+		}
+		if _, _, err := loadBackup(ctx, t); err != nil {
+			return err
+		}
+	}
+	if now, err := a.Store.Tryout(id); err != nil {
+		return err
+	} else if !now.CanArchive() { // the Owner may have pressed Undo meanwhile
+		return errNotHere
+	}
+	if err := a.Sprites.Destroy(ctx, t.Bench); err != nil {
+		return err
+	}
+	t.Bench = ""
+	return a.Store.Gone(id)
+}
+
+// packData finds what the app has written since it was built, and takes every file in the same folders, because a database is often more than one file.
+// It leaves with 9 if that isn't all: a database that isn't safe to copy like this, a container, or something written outside the home folder that isn't the system's.
+// shortcut: PostgreSQL, MySQL, MongoDB and Docker stay behind. Dump those once a kept app needs it.
+const packData = `set -o pipefail; cd /home/sprite && rm -f /tmp/data.tgz && { [ -e .built ] || touch -d @%d .built; } || exit 1
+[ -z "$(sudo docker ps -aq)" ] && [ -z "$(sudo find . -xdev \( -name PG_VERSION -o -name ibdata1 -o -name WiredTiger \) -print -quit)" ] || exit 9
+[ -z "$(sudo find / -xdev -regextype posix-extended -regex '/(home/sprite|proc|sys|dev|run|tmp|etc|\.fly|\.sprite|usr/local/share/mise|var/(log|cache|tmp)|var/lib/(docker|containerd|systemd|dpkg|apt|man-db))' -prune -o -type f -newer .built ! -name '*.pyc' -print -quit)" ] || exit 9
+find . \( -name node_modules -o -name .git -o -name .cache -o -name cache -o -name .npm \) -prune -o -type f -newer .built ! -name '*.log' -printf '%%h\0' | sort -zu |
+  while IFS= read -rd '' folder; do find "$folder" -maxdepth 1 -type f ! -name .built ! -name .ttyd ! -name '*.log' -print0; done > /tmp/data.list || exit 1
+if [ -s /tmp/data.list ]; then tar czf /tmp/data.tgz --null -T /tmp/data.list; else echo nothing; fi`
+
+// saveData adds data.tgz to a backup that is whole.
+func (a *App) saveData(ctx context.Context, t Tryout, card backupCard) error {
+	out, exit, err := a.Sprites.Exec(ctx, t.Bench, fmt.Sprintf(packData, t.Ended.Unix()), 2*time.Minute, 2000)
+	switch {
+	case err != nil:
+		return err
+	case exit == 9:
+		return fmt.Errorf("%w, because it isn't all in files in its home folder", errDataStays)
+	case exit != 0:
+		return fmt.Errorf("%w: %s", errDataStays, clip(out, 300))
+	case lastLine(out) == "nothing":
+		return nil
+	}
+	if err := a.copyOut(ctx, t, "/tmp/data.tgz", "data.tgz"); err != nil {
+		return fmt.Errorf("%w: %w", errDataStays, err)
+	}
+	data, err := os.ReadFile(filepath.Join(a.backupDir(t.ID), "data.tgz"))
+	if err != nil {
+		return err
+	}
+	card.Files["data.tgz"] = hash(data)
+	about, err := json.MarshalIndent(card, "", "  ")
+	if err != nil {
+		return err
+	}
+	b, folder, err := openBox(ctx, t)
+	if err != nil {
+		return err
+	}
+	if err := b.upload(ctx, folder, "data.tgz", data); err != nil {
+		return err
+	}
+	return b.upload(ctx, folder, "app.json", about)
+}
+
+// Restore makes an archived Star's app again from its backup. No model is involved, and it is checked like a Tryout.
 // ready is called once it is certain to start.
 func (a *App) Restore(ctx context.Context, id int64, ready func()) error {
 	release, err := a.alone()
@@ -234,7 +337,7 @@ func (a *App) restore(ctx context.Context, t *Tryout) (why string, err error) {
 	if files["source.tgz"] == nil {
 		unpack = "cd star && git init -q && git fetch -q --depth 1 https://github.com/" + t.Repo + " " + card.Commit + " && git checkout -q FETCH_HEAD"
 	}
-	for _, name := range []string{"source.tgz", "setup.sh", "start.sh"} {
+	for _, name := range []string{"source.tgz", "setup.sh", "start.sh", "data.tgz"} {
 		if files[name] == nil {
 			continue
 		}
@@ -256,6 +359,20 @@ func (a *App) restore(ctx context.Context, t *Tryout) (why string, err error) {
 	if exit != 0 {
 		out = strings.TrimSpace(out)
 		return "Its setup didn't finish: " + out[max(0, len(out)-300):], nil
+	}
+	// All that is newer than .built is the Owner's, also the next time it is archived.
+	putBack := "cd /home/sprite && rm -f source.tgz && touch .built"
+	if files["data.tgz"] != nil {
+		if err := say("Putting back what was saved in it"); err != nil {
+			return "", err
+		}
+		putBack += " && tar xzpmf data.tgz && rm -f data.tgz"
+	}
+	if out, exit, err = a.Sprites.Exec(ctx, t.Backup.Bench, putBack, 2*time.Minute, 2000); err != nil {
+		return "", err
+	}
+	if exit != 0 {
+		return "", fmt.Errorf("putting back what was saved in it: %s", out)
 	}
 	if err := say("Opening the page, putting it to sleep, and opening it again"); err != nil {
 		return "", err

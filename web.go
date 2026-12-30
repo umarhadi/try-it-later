@@ -34,6 +34,7 @@ type Site struct {
 	pages *template.Template
 	life  context.Context // ends when the server does
 	reads sync.Mutex      // one lookup at a time, because GitHub refuses many requests at once
+	asked hourly          // what Visitors searched for by meaning
 }
 
 func newSite(life context.Context, a *App) (*Site, error) {
@@ -90,7 +91,7 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("POST /signin", s.signIn)
 	mux.HandleFunc("GET /today", s.owner(s.today))
 	mux.HandleFunc("GET /steps", s.owner(s.steps))
-	mux.HandleFunc("GET /similar", s.owner(s.similar))
+	mux.HandleFunc("GET /similar", s.similar)
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
 		"/try":     s.try, "/night": s.night, "/stop": s.stop, "/refresh": s.refresh,
@@ -145,6 +146,7 @@ type View struct {
 	Kind     string // only the repos of this kind
 	Find     string
 	Years    []Year
+	Found    []Tile // instead of Years, if a search leaves few enough to name
 	Alive    []Tile // the ones that work, newest first
 	Star     *Star
 	T        *Tryout
@@ -180,8 +182,9 @@ type Year struct {
 
 type Tile struct {
 	Star
-	T    *Tryout
-	Live bool
+	T        *Tryout
+	Live     bool
+	Archived bool
 }
 
 // kindOf is what the agent found, or else a guess.
@@ -266,6 +269,8 @@ func forVisitor(t *Tryout) {
 	}
 }
 
+const maxFound = 40
+
 func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 	stars, err := s.Store.Stars()
 	if err != nil {
@@ -282,12 +287,13 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 		s.oops(w, err)
 		return
 	}
-	latest, running := map[string]*Tryout{}, ""
+	latest, archived, running := map[string]*Tryout{}, map[string]bool{}, ""
 	for i := range all { // newest first
 		t := &all[i]
 		if t.Ended.IsZero() {
 			running = t.Repo
 		} else if latest[t.Repo] == nil && t.Outcome != stopped {
+			archived[t.Repo] = t.Archived() // before the Bench's name is left out
 			forVisitor(t)
 			latest[t.Repo] = t
 		}
@@ -301,7 +307,7 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 	if !v.Kept && v.Kind == "" && find == "" {
 		for _, t := range all {
 			if last := latest[t.Repo]; public[t.Repo] && t.Outcome == works && last.ID == t.ID && t.Decision != discard && len(v.Alive) < 8 {
-				v.Alive = append(v.Alive, Tile{Star: Star{Repo: t.Repo}, T: last})
+				v.Alive = append(v.Alive, Tile{Star{Repo: t.Repo}, last, false, archived[t.Repo]})
 			}
 		}
 	}
@@ -326,7 +332,23 @@ func (s *Site) repos(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		v.add(Tile{x, t, x.Repo == running})
+		if v.Kept {
+			v.Alive = append(v.Alive, Tile{x, t, false, archived[x.Repo]})
+			continue
+		}
+		v.add(Tile{x, t, x.Repo == running, archived[x.Repo]})
+	}
+	if v.Find != "" {
+		var found []Tile
+		for _, y := range v.Years {
+			found = append(found, y.Tiles...)
+		}
+		if len(found) <= maxFound {
+			v.Found, v.Years = found, nil
+		}
+	}
+	if v.Kept { // the one kept last comes first
+		slices.SortFunc(v.Alive, func(a, b Tile) int { return b.T.Decided.Compare(a.T.Decided) })
 	}
 	if repo := r.FormValue("star"); repo != "" {
 		if err := s.fillStar(r, v, repo); err != nil && !errors.Is(err, errNotStar) {
@@ -448,12 +470,35 @@ func (s *Site) signIn(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/today", http.StatusSeeOther)
 }
 
-// similar finds Stars by what they are about. Only for the Owner, because it spends Pinecone usage.
+// hourly counts what is allowed only so often. shortcut: a restart forgets it, which is fine as long as it only guards usage
+type hourly struct {
+	mu   sync.Mutex
+	hour time.Time
+	n    int
+}
+
+func (h *hourly) allow(most int, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if hour := now.Truncate(time.Hour); !hour.Equal(h.hour) {
+		h.hour, h.n = hour, 0
+	}
+	h.n++
+	return h.n <= most
+}
+
+// searchesPerHour is for all Visitors together, because every one spends Pinecone usage.
+const searchesPerHour = 300
+
+// similar finds Stars by what they are about.
 func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
 	v := &View{}
+	if strings.TrimSpace(r.FormValue("find")) == "" || !s.door.isOwner(r) && !s.asked.allow(searchesPerHour, time.Now()) {
+		return // the plain results are on the page already
+	}
 	hits, err := search(r.Context(), starsSpace, clip(r.FormValue("find"), 80), 10)
 	if err != nil {
-		log.Printf("searching by meaning: %v", err) // the plain results are on the page already
+		log.Printf("searching by meaning: %v", err)
 	}
 	stars, err := s.Store.Stars()
 	if err != nil {
@@ -468,7 +513,7 @@ func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
 	s.show(w, r, "similar", v)
 }
 
-// today shows one Tryout: the oldest that works and hasn't been decided, or else the newest.
+// today shows one Tryout: the newest that can be opened and hasn't been decided, or else the newest that works.
 func (s *Site) today(w http.ResponseWriter, r *http.Request) {
 	all, err := s.Store.Tryouts()
 	if err != nil {
@@ -477,6 +522,7 @@ func (s *Site) today(w http.ResponseWriter, r *http.Request) {
 	}
 	v := &View{}
 	var pick *Tryout
+	waits := func(t *Tryout) bool { return t.Decision == "" && t.Bench != "" }
 	asked, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	for i := range all {
 		t := &all[i]
@@ -487,7 +533,7 @@ func (s *Site) today(w http.ResponseWriter, r *http.Request) {
 			if t.ID == asked {
 				pick = t
 			}
-		} else if pick == nil || t.Decision == "" {
+		} else if pick == nil || waits(t) && !waits(pick) {
 			pick = t
 		}
 		v.Earlier = append(v.Earlier, *t)
@@ -658,15 +704,11 @@ func (s *Site) change(w http.ResponseWriter, r *http.Request, may func(Tryout) b
 		http.Error(w, "That can't be done with this one.", http.StatusConflict)
 		return
 	}
-	switch err := do(t); {
-	case errors.Is(err, errNoBackup):
-		log.Printf("dashboard: %v", err)
-		http.Error(w, "Its backup in Box isn't complete, so nothing was deleted. The backup is being saved again.", http.StatusConflict)
-	case err != nil:
+	if err := do(t); err != nil {
 		s.oops(w, err)
-	default:
-		back(w, r)
+		return
 	}
+	back(w, r)
 }
 
 func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
@@ -687,27 +729,28 @@ func (s *Site) sendBackups() {
 	s.saveBackups(s.life)
 }
 
-// archive destroys a kept Star's Bench. It reads the whole backup back from Box first, because that is all that is left afterwards.
+// archive keeps the page waiting until everything is in Box and the Bench is gone, which can take a minute.
 func (s *Site) archive(w http.ResponseWriter, r *http.Request) {
-	may := func(t Tryout) bool { return t.Decision == keep && t.Bench != "" && !t.Backup.Saved.IsZero() }
-	s.change(w, r, may, func(t Tryout) error {
-		if _, _, err := loadBackup(r.Context(), t); errors.Is(err, errNoBackup) {
-			if lost := s.Store.BackupLost(t.ID); lost != nil {
-				return lost
-			}
-			go s.sendBackups()
-			return err
-		} else if err != nil {
-			return err
-		}
-		if now, err := s.Store.Tryout(t.ID); err != nil || !may(now) { // the Owner may have pressed Undo meanwhile
-			return err
-		}
-		if err := s.Sprites.Destroy(r.Context(), t.Bench); err != nil {
-			return err
-		}
-		return s.Store.Gone(t.ID)
-	})
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	err := s.App.Archive(r.Context(), id, r.PostFormValue("lose") != "")
+	if err != nil {
+		log.Printf("archiving: %v", err)
+	}
+	switch {
+	case err == nil:
+		back(w, r)
+	case errors.Is(err, errNoTryout):
+		http.NotFound(w, r)
+	case errors.Is(err, errNotHere):
+		http.Error(w, "That can't be done with this one.", http.StatusConflict)
+	case errors.Is(err, errNoBackup):
+		go s.sendBackups()
+		http.Error(w, "Its backup in Box isn't complete, so nothing was deleted. The backup is being saved again.", http.StatusConflict)
+	case errors.Is(err, errDataStays):
+		http.Error(w, "Nothing was deleted, because "+err.Error()+". Go back and tick the box if you don't need it.", http.StatusConflict)
+	default:
+		s.oops(w, err)
+	}
 }
 
 // restore brings an archived app back from its backup.

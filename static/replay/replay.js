@@ -40,7 +40,7 @@ async function play(t, n, data) {
   const count = el('b', { textContent: '0' });
   const next = button('Watch the agent try it');
   scene('waited',
-    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : ', in a nightly run'}. ${kinds[t.kind]}.` }),
+    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : t.byHand ? `, picked in a run that ${data.owner} started` : ', in a nightly run'}. ${kinds[t.kind]}.` }),
     el('h1', { textContent: t.repo.split('/')[1] }),
     el('p', { className: 'huge' }, 'Starred ', t.starred, '. Tried ', count, ' ', t.waited === 1 ? 'day' : 'days', ' later.'),
     next);
@@ -132,7 +132,7 @@ async function run() {
     const go = button(`Play ${many(tryouts.length, 'real run')}`);
     scene('start',
       el('h1', { textContent: `${data.owner} starred ${data.stars.toLocaleString('en')} repos to try later.` }),
-      el('p', { className: 'huge', textContent: 'Later never came. So every night an AI agent installs a few on clean cloud computers, until one works.' }),
+      el('p', { className: 'huge', textContent: 'Later never came. So every night an AI agent installs up to five of them on clean cloud computers, until one works.' }),
       el('p', { className: 'review', textContent: 'Everything you are about to see really happened. For each app, you choose: keep it or discard it.' }), go);
     go.focus({ preventScroll: true });
     await choose([{ node: go, value: 1 }]);

@@ -2,7 +2,7 @@
 
 I have starred more than 860 GitHub repos and tried almost none of them. This agent tries them for me.
 
-Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), repairs what has rotted, and stops when one works. In the morning there is something live to keep or discard. Nothing was installed on my laptop.
+Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), works around whatever breaks the build, and stops when one works. In the morning there is something live to keep or discard. Nothing was installed on my laptop.
 
 Somebody already built these things. They only needed someone to try them.
 
@@ -23,8 +23,8 @@ Two kinds of Sprite, and only one of them is trusted.
 3. **Claude Code gets it running**, with the Haiku model. Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. Deepgram reads the agent's review aloud, so I can listen to it over coffee. If not, that Sprite is destroyed and the next star gets its turn, up to five.
-6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. One click restores it on a new Sprite, by code alone, and checks it as strictly as the first time.
-7. **What fixed one repo is offered to the next.** Up to three repairs from each app that works are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about: "the one for tracking expenses".
+6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. What I saved in the app goes to Box first, and nothing is destroyed until the whole backup has been read back. One click restores it all on a new Sprite, by code alone, and checks it as strictly as the first time.
+7. **What fixed one repo is offered to the next.** Up to three repairs from each repo that ran, even if only up to its sign-in page, are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about, for visitors too: "something to share files".
 
 Every failure is counted on the dashboard too.
 
@@ -66,6 +66,7 @@ go run . serve                                  # the dashboard, on localhost:80
 - A tool that passes has done one example. A library's example was picked by the agent, not by its authors.
 - A night skips phone and desktop apps, repos over 100 MB, and whatever needs a graphics card. I can still ask for one by hand, but it will rarely work.
 - Nothing that needs a real account or API key. It says so and moves on.
+- Archiving saves the files an app writes in its home folder, up to 16 MB. A separate database such as PostgreSQL, anything in Docker, or a file elsewhere isn't copied. Then it stops and says so, unless I tick a box.
 - A Bench can reach GitHub and package registries, because the apps need them. That is why it holds nothing worth stealing.
 
 ## Licence

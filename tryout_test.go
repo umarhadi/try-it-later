@@ -36,6 +36,9 @@ type fly struct {
 	build   string // what npm run build prints when it fails. It exits with 0, because the agent pipes it through tail
 	setup   int    // how setup.sh ends when a backup is built
 	example func(command string) (out string, exit int)
+	saved   func() (out string, exit int) // what looking for the app's own data gives
+	down    bool                          // the app's service was stopped
+	ran     []string
 }
 
 func picture(colours ...color.Color) []byte {
@@ -76,6 +79,8 @@ func newFly(t *testing.T) *fly {
 	mux.HandleFunc("GET /v1/sprites/{name}", bench(ok))
 	mux.HandleFunc("PUT /v1/sprites/{name}/services/http", bench(ok))
 	mux.HandleFunc("POST /v1/sprites/{name}/services/http/restart", bench(ok))
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/stop", bench(func(w http.ResponseWriter, r *http.Request) { f.down = true; ok(w, r) }))
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/start", bench(func(w http.ResponseWriter, r *http.Request) { f.down = false; ok(w, r) }))
 	mux.HandleFunc("GET /v1/sprites/{name}/services", bench(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"services":[{"name":"db","public_url":"https://db.test"},{"name":"http","public_url":%q}]}`, f.URL)
 	}))
@@ -92,7 +97,10 @@ func newFly(t *testing.T) *fly {
 		var in struct{ Argv []string }
 		json.NewDecoder(r.Body).Decode(&in)
 		command, out, exit := in.Argv[2], "done\n", 0
+		f.ran = append(f.ran, command)
 		switch {
+		case strings.Contains(command, "docker ps") && f.saved != nil:
+			out, exit = f.saved()
 		case strings.Contains(command, "look.mjs"):
 			b, _ := json.Marshal(f.page(f.slept))
 			out = string(b)
@@ -183,6 +191,12 @@ func TestAStarThatWorks(t *testing.T) {
 	steps, err := a.Store.Steps(got.ID)
 	if err != nil || len(steps) != 4 || steps[2].Say != "Reading the instructions" || steps[2].Ended.IsZero() {
 		t.Fatalf("steps %+v, %v", steps, err)
+	}
+}
+
+func TestOurWordStaysHere(t *testing.T) {
+	if got := everyday("On this Bench, Workbench ran its Benchmarks."); got != "On this computer, Workbench ran its Benchmarks." {
+		t.Fatal(got)
 	}
 }
 

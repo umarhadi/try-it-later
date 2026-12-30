@@ -292,7 +292,7 @@ func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, 
 	if err := a.Store.SaveRun(t); err != nil {
 		return t, err
 	}
-	if t.Outcome == works {
+	if t.Outcome == works || t.Outcome == needsSecret { // that one ran too, up to its sign-in page
 		if err := saveLessons(after, t); err != nil {
 			log.Printf("saving Lessons: %v", err)
 		}
@@ -367,14 +367,14 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 	case err != nil:
 		return "", "", err
 	}
-	t.Port, t.Review = answer.Port, clip(answer.Review, 1200)
+	t.Port, t.Review = answer.Port, everyday(clip(answer.Review, 1200))
 	if name := clip(answer.Name, 60); name != "" {
 		t.Name = name
 	}
 	for _, l := range answer.Lessons[:min(3, len(answer.Lessons))] {
 		t.Lessons = append(t.Lessons, Lesson{clip(l.Problem, 300), clip(l.Fix, 500)})
 	}
-	line = clip(answer.Line, 200)
+	line = everyday(clip(answer.Line, 200))
 	if t.Kind = answer.Kind; t.Kind == "" {
 		t.Kind = web
 	}
@@ -416,6 +416,11 @@ func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, li
 	}
 	return works, line, nil
 }
+
+// everyday puts back the word people know, when the model uses ours all the same.
+func everyday(s string) string { return ourWord.ReplaceAllString(s, "computer") }
+
+var ourWord = regexp.MustCompile(`\bBench\b`)
 
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)

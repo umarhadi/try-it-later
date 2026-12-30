@@ -71,7 +71,7 @@ Your answer
 - examples: as above, each with say, at most 12 words on what it shows. Empty for a web page.
 - name: what it calls itself.
 - line: one short sentence that lets someone decide whether to care. If it didn't run, why not, without blaming its author.
-- review: 60 to 80 words, to be read aloud over coffee by a friend who stayed up trying it. Begin with how long ago they starred it. What it is, one detail you saw on its page or in its output, what was hard if anything was, what doesn't work. Last words: "Keep it." or "Discard it.", and mean it. Everyday words, no lists, no commands, nothing you didn't see.
+- review: 60 to 80 words, to be read aloud over coffee by a friend who stayed up trying it. Begin with how long ago they starred it. What it is, one detail you saw on its page or in its output, what was hard if anything was, what doesn't work. Last words: "Keep it." or "Discard it.", and mean it. Everyday words, no lists, no commands, nothing you didn't see. Your friend doesn't know the word Bench: say "a clean computer".
 - lessons: up to three repairs that would help with a different old repo. problem is the error as it was printed, shortened. fix is what solved it. Leave it empty if nothing broke.`
 
 const answerSchema = `{"type":"object","additionalProperties":false,"required":["claim","kind","port","examples","name","line","review","lessons"],"properties":{

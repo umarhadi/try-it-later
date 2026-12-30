@@ -17,15 +17,17 @@
 {{define "top"}}{{template "head"}}<body class="framed">
 <nav class="side">
   <a class="brand" href="/">Try It Later</a>
-  {{if .Owner}}<a href="/today">Today</a>{{end}}
-  <a href="/replay/">Replay</a>
-  <a href="/repos"{{if and (eq .Page "repos") (not .Kept)}} aria-current="page"{{end}}>All repos</a>
-  <a href="/repos?kept=1"{{if and (eq .Page "repos") .Kept}} aria-current="page"{{end}}>Kept apps</a>
-  <a href="/user"{{if eq .Page "user"}} aria-current="page"{{end}}>Look up a user</a>
+  {{template "links" .}}
   <span class="gap"></span>
   {{if .Owner}}<form method="post" action="/signout"><button>Sign out</button></form>{{else}}<a href="/signin">Sign in</a>{{end}}
 </nav>
 <main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}{{end}}
+
+{{define "links"}}{{if .Owner}}<a href="/today"{{if eq .Page "today"}} aria-current="page"{{end}}>Today</a>{{end}}
+  <a href="/replay/">Replay</a>
+  <a href="/repos"{{if and (eq .Page "repos") (not .Kept)}} aria-current="page"{{end}}>All repos</a>
+  <a href="/repos?kept=1"{{if and (eq .Page "repos") .Kept}} aria-current="page"{{end}}>Kept apps</a>
+  <a href="/user"{{if eq .Page "user"}} aria-current="page"{{end}}>Look up a user</a>{{end}}
 
 {{define "bottom"}}</main>{{template "live" .}}</body></html>{{end}}
 
@@ -48,21 +50,20 @@
 {{define "repos"}}{{template "top" .}}
 <header class="intro">
   {{if .Kept}}<h1>Kept apps</h1><p>The apps I decided to keep. They sleep until someone opens them.</p>
-  {{else}}<h1>I starred {{.Stars}} GitHub repos to try later.</h1><p>{{.Fits}} of them look like something that could run here. Every night an AI agent installs a few, each on a clean cloud computer, until one works. In the morning I open it, and keep it or discard it.</p>
+  {{else}}<h1>I starred {{.Stars}} GitHub repos to try later.</h1><p>{{.Fits}} of them look like something that could run here. Every night an AI agent installs up to five, each on a clean cloud computer, until one works. In the morning I open it, and keep it or discard it.</p>
   {{with .Ledger}}{{if .Tryouts}}<dl class="ledger">
-    <div><dt>{{if eq .Nights 1}}Nightly run{{else}}Nightly runs{{end}}{{if .ByHand}} ({{.ByHand}} started by hand){{end}}</dt><dd>{{.Nights}}</dd></div>
-    <div><dt>Repos tried</dt><dd>{{.Tryouts}}</dd></div>
-    <div class="green"><dt>Work</dt><dd>{{.Works}}</dd></div>
-    <div class="amber"><dt>Need an account or key</dt><dd>{{.NeedsSecret}}</dd></div>
-    <div class="red"><dt>Didn't run</dt><dd>{{.Failed}}</dd></div>
+    <div><dt>{{if eq .Tryouts 1}}Try{{else}}Tries{{end}}</dt><dd>{{.Tryouts}}</dd></div>
+    <div class="green"><dt>Worked</dt><dd>{{.Works}}</dd></div>
+    {{if .NeedsSecret}}<div class="amber"><dt>Needed an account or key</dt><dd>{{.NeedsSecret}}</dd></div>{{end}}
+    {{if .Failed}}<div class="red"><dt>Didn't run</dt><dd>{{.Failed}}</dd></div>{{end}}
     {{if .Broken}}<div><dt>Internal errors</dt><dd>{{.Broken}}</dd></div>{{end}}
     <div><dt>Apps kept</dt><dd>{{.Kept}}</dd></div>
-    <div><dt>Typical time</dt><dd>{{took .Median}}</dd></div>
-  </dl>{{end}}{{end}}{{end}}
+  </dl>
+  <p class="faint">"Worked" means that its page opened, also after a sleep. One try usually takes {{took .Median}}.</p>{{end}}{{end}}{{end}}
   <nav class="kinds" aria-label="Kind of repo"><a href="/repos{{if .Kept}}?kept=1{{end}}"{{if not .Kind}} aria-current="true"{{end}}>All</a>
     {{- range list "web" "cli" "library"}}<a href="/repos?kind={{.}}{{if $.Kept}}&amp;kept=1{{end}}"{{if eq . $.Kind}} aria-current="true"{{end}}>{{kinds .}}</a>{{end}}</nav>
   <div class="tools">
-    <input class="input input-lg" type="search" name="find" value="{{.Find}}" placeholder="Search, like chat or budget" aria-label="Search the repos"
+    <input class="input input-lg" type="search" name="find" value="{{.Find}}" placeholder="Search by name or by what it does" aria-label="Search the repos"
       hx-get="/tiles?kind={{.Kind}}{{if .Kept}}&amp;kept=1{{end}}" hx-trigger="input changed delay:250ms, search" hx-target="#tiles" hx-swap="outerHTML">
     {{if and .Owner (not .Live) (not .Kept)}}<form method="post" action="/night"><button class="btn btn-primary btn-lg">Start a run now</button></form>{{end}}
     {{if and .Owner (not .Kept)}}<form class="reread" method="post" action="/refresh" hx-post="/refresh" hx-target="body" hx-disabled-elt="find button"><button class="btn btn-secondary btn-lg"><span class="pulse"></span> Read my stars again</button></form>{{end}}
@@ -74,20 +75,23 @@
 </div>
 {{template "bottom" .}}{{end}}
 
-{{define "tiles"}}<div id="tiles">{{with .Alive}}<section><h2>Working apps</h2><div class="alive">
-{{- range .}}<a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"><img src="/shots/{{.T.Shot}}" alt="" loading="lazy"><b>{{.T.Name}}</b><span>starred {{ago .T.Starred}}</span></a>{{end -}}
-</div></section>{{end}}{{if .Years}}<p class="faint">Each square is one repo, by the year I starred it. Pick one to see what happened. Grey ones haven't been tried yet.</p>{{end}}{{range .Years}}
+{{define "tiles"}}<div id="tiles">{{with .Alive}}<section>{{if not $.Kept}}<h2>Working apps</h2>{{end}}<div class="alive{{if $.Kept}} large{{end}}">
+{{- range .}}<a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"><img src="/shots/{{.T.Shot}}" alt="" loading="lazy"><b>{{.T.Name}}</b><span>starred {{ago .T.Starred}}{{if .Archived}}, archived in Box{{end}}</span>{{if $.Kept}}<p>{{.T.Line}}</p>{{end}}</a>{{end -}}
+</div></section>{{end}}{{if .Years}}<p class="faint">Each square is one repo, by the year I starred it. Pick one to see what happened. Green ones work, amber ones need an account or key, and grey ones haven't been tried yet.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
-{{- range .Tiles}}<a href="/repos?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if .Shot}} shot{{end}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{with .T}}{{with .Shot}}<img src="/shots/{{.}}" alt="" loading="lazy">{{end}}{{end}}</a>{{end -}}
-</div></section>{{else}}<p class="faint">{{if .Kept}}No kept apps yet.{{else}}Nothing found.{{end}}</p>{{end}}
-{{if and .Owner .Find (not .Kept)}}<div hx-get="/similar?find={{urlquery .Find}}" hx-trigger="load delay:400ms"></div>{{end}}</div>{{end}}
+{{- range .Tiles}}<a href="/repos?star={{.Repo}}" class="tile{{with .T}} {{tone .Outcome}}{{if eq .Decision "discard"}} discarded{{end}}{{end}}{{if .Live}} running{{end}}" title="{{.Repo}}" aria-label="{{.Repo}}{{with .T}}, {{label .Outcome}}{{end}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none"></a>{{end -}}
+</div></section>{{end}}{{if .Found}}<section class="more"><ul>
+{{- range .Found}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a>{{with .T}}{{template "badge" .}} {{end}}{{.Description}}</li>{{end -}}
+</ul></section>{{end}}{{if not (or .Years .Alive .Found)}}<p class="faint">{{if and .Kept (not .Find)}}No kept apps yet.{{else if .Kept}}Nothing found.{{else}}No name or description has that word.{{end}}</p>{{end}}
+{{if and .Find (not .Kept)}}<div hx-get="/similar?find={{urlquery .Find}}" hx-trigger="load delay:400ms"></div>{{end}}</div>{{end}}
 
 {{define "star"}}{{with .Star}}<div class="card">
   {{with $.T}}{{if .Shot}}<img class="big" src="/shots/{{.Shot}}" alt="What {{.Name}} looks like">{{end}}
   <h2>{{.Name}} {{template "badge" .}} {{template "kind" .}}</h2>
   <p class="faint">{{template "waited" .}} {{if .Ended.IsZero}}Being tried now.{{else}}Tried {{day .Started}} in {{took (.Ended.Sub .Started)}}.{{end}}</p>
-  {{if .Review}}<p>{{.Review}}</p>{{else}}<p>{{.Line}}</p>{{end}}
   {{template "buttons" $}}
+  <p>{{or .Review .Line}}</p>
+  {{template "more" $}}
   {{else}}<h2>{{.Repo}}</h2><p>{{.Description}}</p><p class="faint">{{template "waited" .}} {{if and $.Live (eq $.Live.Repo .Repo)}}Being tried now.{{else}}Not tried yet.{{with .Kind}} It looks like a {{if eq . "web"}}web app{{else if eq . "cli"}}command line tool{{else}}library{{end}}.{{end}}{{end}}</p>
   {{if not .RunsWith}}<p class="faint">From its files it doesn't look like an app, a command line tool or a library that runs here, so a nightly run would skip it. That is only a guess.</p>{{end}}
   {{if and $.Owner (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="from" value="{{.From}}"><button class="btn btn-lg {{if .RunsWith}}btn-primary">Try it now{{else}}btn-secondary">Try it anyway{{end}}</button></form>{{end}}{{end}}
@@ -95,7 +99,7 @@
   <p><a class="link faint" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}} on GitHub</a></p>
 </div>{{end}}{{end}}
 
-{{define "similar"}}{{if .Similar}}<section class="more"><h2>Similar repos</h2><ul>
+{{define "similar"}}{{if .Similar}}<section class="more"><h2>Close in meaning <small>found with Pinecone</small></h2><ul>
 {{- range .Similar}}<li><a href="/repos?star={{.Repo}}" hx-get="/star?repo={{.Repo}}" hx-target="#panel" hx-swap="innerHTML show:window:none">{{.Repo}}</a> {{.Description}}</li>{{end -}}
 </ul></section>{{end}}{{end}}
 
@@ -151,18 +155,20 @@
   {{end}}
   {{if and $.Owner $.CanTry (not $.Live)}}<form method="post" action="/try"><input type="hidden" name="repo" value="{{.Repo}}"><button class="btn btn-secondary btn-lg">Try it again</button></form>{{end}}
 </div>
-{{if and $.Owner (not .Ended.IsZero)}}{{if not .From}}<div class="visitors">
+{{end}}{{end}}
+
+{{define "more"}}{{with .T}}{{if and $.Owner (not .Ended.IsZero)}}{{if not .From}}<div class="visitors">
   {{if or .Published (eq .Outcome "failed") (eq .Outcome "needs-secret") .Decision}}{{if ne .Outcome "broke-us"}}<form method="post" action="/publish"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .Published}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .Published}}Remove from the replay{{else}}Add to the replay{{end}}</button></form>{{end}}{{end}}
   {{if and $.Canopen (eq .Decision "keep") (not .CanRunAnything)}}<form method="post" action="/show"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><input type="hidden" name="yes" value="{{if .OnShow}}0{{else}}1{{end}}"><button class="btn btn-ghost">{{if .OnShow}}Hide it from visitors{{else}}Let visitors open it{{end}}</button></form>{{end}}
 </div>{{end}}
 {{if and $.Canopen (eq .Decision "keep")}}{{if .Backup.Saved.IsZero}}<p class="faint">A backup is being saved to Box. If that fails, the next nightly run tries again.</p>
-{{else}}<details class="session"><summary>Archive to Box</summary><p>This deletes the computer it runs on. Anything you saved inside the app is lost. The app itself can be restored from its backup in Box.</p>
-  <form method="post" action="/archive"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><button class="btn btn-danger-ghost btn-lg">Archive</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
+{{else}}<details class="session"><summary>Archive to Box</summary><p>This deletes the computer it runs on. What you saved in the app goes to Box first, and comes back when you restore it. It takes about a minute.</p>
+  <form method="post" action="/archive" data-wait="Saving it to Box"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" data-here><p><label><input type="checkbox" name="lose" value="1"> Archive it even without what I saved</label></p><button class="btn btn-danger-ghost btn-lg">Archive</button></form></details>{{end}}{{end}}{{end}}{{end}}{{end}}
 
 {{/* ---------- today ---------- */}}
 
 {{define "today"}}{{template "head"}}<body class="today"{{with .T}}{{with .Accent}} style="--tint: {{.}}"{{end}}{{end}}>
-<header><p>{{with .T}}{{day .Ended}}{{else}}Today{{end}}</p><nav><a href="/repos">All repos</a> <a href="/repos?kept=1">Kept apps</a></nav></header>
+<header><p>{{with .T}}{{day .Ended}}{{else}}Today{{end}}</p><nav>{{template "links" .}}</nav></header>
 <main>{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
 {{with .T}}<article>
   <a class="window" {{if $.Canopen}}href="/app?id={{.ID}}"{{end}}><img src="/shots/{{.Shot}}" alt="What {{.Name}} looks like"></a>
@@ -173,12 +179,13 @@
     <p class="wait">{{with .From}}{{.}} starred it{{else}}Starred{{end}} {{many .Waited "day"}} before it was tried. It took the agent {{took (.Ended.Sub .Started)}}.</p>
     <p class="review">{{.Review}}</p>
     {{template "buttons" $}}
+    {{template "more" $}}
     {{template "session" $}}
     <p><a class="link" href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}}</a></p>
   </div>
 </article>{{else}}<div class="empty"><h1>No working app yet.</h1><p>{{if .Live}}The agent is trying a repo right now.{{else}}The next nightly run will look for one.{{end}}</p><a class="btn btn-primary btn-lg" href="/repos">See all repos</a></div>{{end}}
 {{if .Others}}<section class="more"><h2>Also tried in that run</h2><ul>{{range .Others}}<li><a href="/repos?star={{.Repo}}">{{.Name}}</a> {{.Line}}</li>{{end}}</ul></section>{{end}}
-{{if .Earlier}}<section class="more"><h2>Earlier apps</h2><ul>{{range .Earlier}}<li><a href="/today?id={{.ID}}">{{.Name}}</a> {{day .Ended}}{{with .Decision}}, {{if eq . "keep"}}kept{{else}}discarded{{end}}{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .Earlier}}<section class="more"><h2>Earlier apps</h2><ul>{{range .Earlier}}<li><a href="/today?id={{.ID}}">{{.Name}}</a> {{day .Ended}}{{with .Decision}}, {{if eq . "keep"}}kept{{else}}discarded{{end}}{{else}}{{if .Bench}}, not decided yet{{end}}{{end}}</li>{{end}}</ul></section>{{end}}
 </main>{{template "live" .}}</body></html>{{end}}
 
 {{/* ---------- using an app ---------- */}}

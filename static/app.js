@@ -6,6 +6,11 @@ document.addEventListener('click', (e) => {
   if (copy) navigator.clipboard.writeText(copy.dataset.copy).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = "Couldn't copy"; });
 });
 document.addEventListener('submit', (e) => {
+  if (e.target.dataset.wait) { // the answer takes a while
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    button.textContent = `${e.target.dataset.wait}…`;
+  }
   for (const field of e.target.querySelectorAll('[data-here]')) {
     const star = document.querySelector('#panel a[href^="https://github.com/"]');
     field.value = star ? `/repos?star=${encodeURIComponent(star.pathname.slice(1))}` : location.pathname + location.search;

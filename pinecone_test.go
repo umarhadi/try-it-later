@@ -176,12 +176,14 @@ func TestAHostileLessonStaysInItsQuotes(t *testing.T) {
 	}
 }
 
-func TestOnlyWhatWorksTeaches(t *testing.T) {
-	p := newPinecone(t)
-	a := newApp(t, newFly(t), says(Answer{Claim: failed, Lessons: []Lesson{{"x", "y"}}}), star("a/b"))
-	try(t, a, "a/b")
-	if n := p.count("lessons"); n != 0 {
-		t.Fatalf("%d Lessons from a failure", n)
+func TestOnlyWhatRanTeaches(t *testing.T) {
+	for outcome, want := range map[string]int{failed: 0, needsSecret: 1} {
+		p := newPinecone(t)
+		a := newApp(t, newFly(t), says(Answer{Claim: outcome, Lessons: []Lesson{{"x", "y"}}}), star("a/b"))
+		try(t, a, "a/b")
+		if n := p.count("lessons"); n != want {
+			t.Fatalf("%d Lessons from %s, want %d", n, outcome, want)
+		}
 	}
 }
 
@@ -209,16 +211,15 @@ func TestFindByMeaning(t *testing.T) {
 
 	b := newBrowser(t, a)
 	const path = "/similar?find=tracking+expenses"
-	if w := b.send("GET", path, nil); w.Code != 303 {
-		t.Fatalf("a Visitor can spend Pinecone usage: %d", w.Code)
+	if page := b.get("/tiles?find=this+%26+that"); !strings.Contains(html.UnescapeString(page), `hx-get="/similar?find=this+%26+that"`) {
+		t.Fatalf("the page doesn't ask for it: %s", page)
 	}
-	if strings.Contains(b.get("/tiles?find=tracking"), "/similar") {
-		t.Fatal("a Visitor's page asks for it")
+	for n := range searchesPerHour + 1 {
+		if page := b.get(path); strings.Contains(page, "a/purse") != (n < searchesPerHour) {
+			t.Fatalf("a Visitor's search %d gave %q", n+1, page)
+		}
 	}
 	b.signIn()
-	if page := b.get("/tiles?find=this+%26+that"); !strings.Contains(html.UnescapeString(page), `hx-get="/similar?find=this+%26+that"`) {
-		t.Fatalf("the Owner's page doesn't ask for it: %s", page)
-	}
 	if page := b.get(path); !strings.Contains(page, "a/purse") || strings.Contains(page, "a/gone") {
 		t.Fatalf("got %s", page)
 	}

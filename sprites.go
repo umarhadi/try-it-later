@@ -85,6 +85,15 @@ func (s *Sprites) Stop(ctx context.Context, name string) error {
 	return s.call(ctx, "POST", "/sprites/"+name+"/stop", map[string]bool{"cold": true}, nil)
 }
 
+// StopService asks the app to end, and leaves the Sprite awake. It stays down until StartService.
+func (s *Sprites) StopService(ctx context.Context, name string) error {
+	return s.call(ctx, "POST", "/sprites/"+name+"/services/http/stop", struct{}{}, nil)
+}
+
+func (s *Sprites) StartService(ctx context.Context, name string) error {
+	return s.call(ctx, "POST", "/sprites/"+name+"/services/http/start", struct{}{}, nil)
+}
+
 // Write puts a file on the Sprite, of 16 MiB at most. It belongs to root.
 func (s *Sprites) Write(ctx context.Context, name, path string, data []byte) error {
 	return s.call(ctx, "PUT", "/sprites/"+name+"/fs/write?path="+url.QueryEscape(path), data, nil)

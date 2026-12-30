@@ -93,7 +93,7 @@ func search(ctx context.Context, space, text string, most int) ([]hit, error) {
 	return found.Result.Hits, nil
 }
 
-// saveLessons stores what a Tryout that works has learned. Two Lessons with the same problem count as one.
+// saveLessons stores what a Tryout has learned. Two Lessons with the same problem count as one.
 func saveLessons(ctx context.Context, t Tryout) error {
 	var records []Record
 	for _, l := range t.Lessons {

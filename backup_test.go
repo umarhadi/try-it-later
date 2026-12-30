@@ -181,15 +181,20 @@ func archived(t *testing.T) (*fly, *box, *App, *browser, Tryout) {
 	b.send("POST", "/decide", form(got, "what", keep))
 	until(t, "Keep saves the backup", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Backup.Saved.IsZero() })
 	b.cookie, b.was = "", b.cookie
-	if page := b.get("/repos?star=a/b"); strings.Contains(page, "Archived.") {
-		t.Fatal("a Visitor is told that a sleeping app was destroyed")
+	for _, path := range []string{"/repos?star=a/b", "/repos?kept=1"} {
+		if page := b.get(path); strings.Contains(strings.ToLower(page), "archived") {
+			t.Fatalf("%s tells a Visitor that a sleeping app was destroyed", path)
+		}
 	}
 	b.cookie = b.was
-	if page := b.get("/today"); !strings.Contains(page, `action="/archive"`) || !strings.Contains(page, "is lost") {
+	if page := b.get("/today"); !strings.Contains(page, `action="/archive"`) || !strings.Contains(page, `name="lose"`) {
 		t.Fatal("archiving isn't offered, or doesn't warn")
 	}
 	if w := b.send("POST", "/archive", form(got)); w.Code != 303 || len(f.benches) != 0 {
 		t.Fatalf("archiving answered %d, left %v", w.Code, f.benches)
+	}
+	if page := b.get("/repos?kept=1"); !strings.Contains(page, "archived in Box") {
+		t.Fatal("the kept apps don't say that it is archived")
 	}
 	got, _ = a.Store.Tryout(got.ID)
 	return f, x, a, b, got
@@ -222,6 +227,49 @@ func TestPackedAwayAndBack(t *testing.T) {
 	}
 	if w := b.send("POST", "/restore", form(old)); w.Code != 409 {
 		t.Fatalf("building what is already there answered %d", w.Code)
+	}
+}
+
+func TestWhatWasSavedComesBack(t *testing.T) {
+	f, x, a, b, old := archived(t)
+	if f.down != true || string(x.content[x.names["102/data.tgz"]]) != "a file" || x.wrote[len(x.wrote)-1] != "app.json" {
+		t.Fatalf("the data isn't in Box, or was copied while the app ran: %v", x.wrote)
+	}
+	if err := a.Restore(t.Context(), old.ID, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	at := func(what string) int {
+		return slices.IndexFunc(f.ran, func(c string) bool { return strings.Contains(c, what) })
+	}
+	if string(f.files["/home/sprite/data.tgz"]) != "a file" || at("tar xzpmf data.tgz") < at("bash /home/sprite/setup.sh") {
+		t.Fatalf("the data wasn't put back after the setup: %v", f.ran)
+	}
+
+	got, _ := a.Store.Tryout(old.ID)
+	wrote := len(x.wrote)
+	for name, c := range map[string]struct {
+		out  string
+		exit int
+	}{"a separate database": {"", 9}, "it broke": {"tar: no space left", 1}} {
+		f.saved = func() (string, int) { return c.out, c.exit }
+		if w := b.send("POST", "/archive", form(got)); w.Code != 409 || !strings.Contains(w.Body.String(), "Nothing was deleted") || len(f.benches) != 1 || f.down || len(x.wrote) != wrote {
+			t.Fatalf("%s: answered %d %s, Benches %v, stopped %v", name, w.Code, w.Body, f.benches, f.down)
+		}
+	}
+	if w := b.send("POST", "/archive", form(got, "lose", "1")); w.Code != 303 || len(f.benches) != 0 {
+		t.Fatalf("archiving without the data answered %d, Benches %v", w.Code, f.benches)
+	}
+}
+
+func TestNothingWasSaved(t *testing.T) {
+	f, x := newFly(t), newBox(t)
+	f.saved = func() (string, int) { return "nothing\n", 0 }
+	a := newApp(t, f, says(claimsWorks), star("a/b"))
+	got := try(t, a, "a/b")
+	a.Store.Decide(got.ID, keep, time.Now())
+	a.saveBackups(t.Context())
+	if err := a.Archive(t.Context(), got.ID, false); err != nil || len(f.benches) != 0 || len(x.wrote) != 5 {
+		t.Fatalf("%v, Benches %v, wrote %v", err, f.benches, x.wrote)
 	}
 }
 
