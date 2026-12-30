@@ -12,7 +12,7 @@ const (
 	maxReplay = 5
 )
 
-// Replay is what the Replay page plays: real Tryouts, in the order they happened. Paths in it are relative, so the folder can be hosted anywhere.
+// Replay is what the Replay page plays: real Tryouts, those that a Visitor can open first and those that didn't work last. Paths in it are relative, so the folder can be hosted anywhere.
 type Replay struct {
 	Owner   string       `json:"owner"`
 	Stars   int          `json:"stars"`
@@ -86,12 +86,22 @@ func (a *App) Replay() (Replay, error) {
 			x.Shot, x.Accent = "../shots/"+t.Shot, t.Accent
 		}
 		if t.OnShow && t.Bench != "" {
-			x.Open = t.URL
+			x.Open = fmt.Sprintf("../app?id=%d", t.ID) // through the dashboard, which wakes it and says so
 		}
 		for _, p := range steps { // what was said, never the command or what it printed
 			x.Steps = append(x.Steps, ReplayStep{p.Say, int(p.Started.Sub(t.Started).Seconds())})
 		}
 		out.Tryouts = append(out.Tryouts, x)
 	}
+	rank := func(x ReplayItem) int {
+		switch {
+		case x.Open != "":
+			return 0
+		case x.Outcome == works:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(out.Tryouts, func(a, b ReplayItem) int { return rank(a) - rank(b) })
 	return out, nil
 }

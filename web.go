@@ -166,6 +166,7 @@ type View struct {
 	PerKind  map[string]int
 	Since    time.Time // when the oldest of them was starred
 	Cut      bool      // there may be older ones
+	Oldest   []Star    // the first of those that could run
 }
 
 type Live struct {
@@ -729,10 +730,12 @@ func (s *Site) sendBackups() {
 	s.saveBackups(s.life)
 }
 
-// archive keeps the page waiting until everything is in Box and the Bench is gone, which can take a minute.
+// archive keeps the page waiting until everything is in Box and the Bench is gone, which can take a minute. It goes on if the Owner leaves.
 func (s *Site) archive(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
-	err := s.App.Archive(r.Context(), id, r.PostFormValue("lose") != "")
+	ctx, cancel := context.WithTimeout(s.life, 10*time.Minute)
+	defer cancel()
+	err := s.App.Archive(ctx, id, r.PostFormValue("lose") != "")
 	if err != nil {
 		log.Printf("archiving: %v", err)
 	}

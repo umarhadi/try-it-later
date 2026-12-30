@@ -1,4 +1,4 @@
-// Plays back real Tryouts from data.json. Uses no model and wakes no Bench, so this folder also works on a plain web host.
+// Plays back real Tryouts from data.json. Uses no model, and wakes no Bench but that of an app on show. Without one, this folder also works on a plain web host.
 const stage = document.querySelector('#stage');
 const dots = document.querySelector('#dots');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -51,7 +51,9 @@ async function play(t, n, data) {
     count.textContent = Math.round(t.waited * (1 - (1 - part) ** 3)).toLocaleString('en');
     if (part < 1) requestAnimationFrame(tick);
   })(begun);
-  await choose([{ node: next, value: 1 }]);
+  const go = choose([{ node: next, value: 1 }]);
+  await (calm ? go : Promise.race([go, wait(3500)])); // goes on by itself
+  if (t.open) fetch(t.open.replace('app?', 'app/frame?')).catch(() => {}); // so that it is awake once the steps are over
 
   // The steps keep their real order and proportions. Only the clock is faster.
   const list = el('ol', { className: 'steps' });
@@ -92,9 +94,24 @@ async function play(t, n, data) {
   const kept = button('Keep'), discarded = button('Discard', 'secondary');
   const hear = button('Listen', 'ghost');
   hear.addEventListener('click', () => listen(t.voice, t.review));
-  const answer = el('div', { className: 'answer' }, kept, discarded, hear);
-  scene('result app',
-    el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` })),
+  const live = t.open && button('Try it yourself');
+  if (live) kept.className = discarded.className;
+  const answer = el('div', { className: 'answer' }, live, kept, discarded, hear);
+  const screen = el('div', { className: 'window' }, el('img', { src: t.shot, alt: `What ${t.name} looks like` }));
+  live?.addEventListener('click', async () => {
+    live.remove();
+    stage.firstChild.classList.add('live');
+    screen.replaceChildren(el('p', { className: 'quiet', role: 'status', textContent: `Waking ${t.name}. It was asleep, so this can take 20 seconds.` }));
+    try {
+      const frame = await fetch(t.open.replace('app?', 'app/frame?'));
+      if (!frame.ok) throw new Error(frame.status);
+      screen.innerHTML = await frame.text(); // our own server's, already escaped
+      screen.querySelector('iframe')?.focus(); // so that the arrow keys go to a game
+    } catch {
+      screen.replaceChildren(el('p', { className: 'quiet', textContent: `${t.name} didn't answer.` }));
+    }
+  });
+  scene('result app', screen,
     el('div', { className: 'words' },
       el('p', { className: 'quiet', textContent: `Starred ${many(t.waited, 'day')} before it was tried. It took the agent ${t.took}.` }),
       el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }),
@@ -105,7 +122,7 @@ async function play(t, n, data) {
   const past = { keep: 'kept', discard: 'discarded' };
   const on = button(n + 1 < data.tryouts.length ? 'Next' : 'The end');
   answer.replaceChildren(el('p', { className: 'verdict', textContent: `You ${past[mine]} it. ${mine === t.chose ? `So did ${data.owner}.` : `${data.owner} ${past[t.chose]} it.`}` }), on);
-  if (t.open) answer.append(el('a', { className: 'btn btn-secondary btn-lg', href: t.open, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the real app' }));
+  if (live?.isConnected === false && !screen.querySelector('iframe')) answer.append(live);
   on.focus({ preventScroll: true });
   await choose([{ node: on, value: 1 }]);
   return mine;
@@ -130,10 +147,12 @@ async function run() {
   for (;;) {
     dots.replaceChildren(...tryouts.map(() => el('li')));
     const go = button(`Play ${many(tryouts.length, 'real run')}`);
-    scene('start',
+    const cover = tryouts.find((t) => t.shot);
+    if (cover?.accent) stage.style.setProperty('--tint', cover.accent);
+    scene(cover ? 'start app' : 'start', cover && el('div', { className: 'window' }, el('img', { src: cover.shot, alt: `What ${cover.name} looks like` })), el('div', { className: 'words' },
       el('h1', { textContent: `${data.owner} starred ${data.stars.toLocaleString('en')} repos to try later.` }),
       el('p', { className: 'huge', textContent: 'Later never came. So every night an AI agent installs up to five of them on clean cloud computers, until one works.' }),
-      el('p', { className: 'review', textContent: 'Everything you are about to see really happened. For each app, you choose: keep it or discard it.' }), go);
+      el('p', { className: 'review', textContent: 'Everything you are about to see really happened. For each app, you choose: keep it or discard it.' }), go));
     go.focus({ preventScroll: true });
     await choose([{ node: go, value: 1 }]);
     const mine = [];
@@ -145,15 +164,19 @@ async function run() {
     stage.style.removeProperty('--tint');
     const chosen = tryouts.map((t, n) => [t.chose, mine[n]]).filter(([, m]) => m);
     const same = chosen.filter(([a, b]) => a === b).length;
-    const open = tryouts.findLast((t) => t.open);
+    const open = tryouts.find((t) => t.open);
     const again = button('Play again', 'ghost');
+    const name = el('input', { className: 'input input-lg', name: 'name', placeholder: 'GitHub username', required: true, maxLength: 39, autocomplete: 'off', autocapitalize: 'none', spellcheck: false });
+    name.setAttribute('aria-label', 'GitHub username');
     scene('end',
-      el('h1', { textContent: "That's all of them." }),
-      chosen.length && el('p', { className: 'huge', textContent: `You kept ${chosen.filter(([, m]) => m === 'keep').length} of ${chosen.length}. ${data.owner} kept ${chosen.filter(([a]) => a === 'keep').length}. ${same === chosen.length ? 'You agreed on everything.' : `You agreed on ${same}.`}` }),
+      el('h1', { textContent: 'Your turn.' }),
+      el('p', { className: 'huge', textContent: 'What did you star and never try?' }),
+      el('form', { className: 'answer', action: '../user' }, name, el('button', { className: 'btn btn-primary btn-lg', textContent: 'Show my stars' })),
+      chosen.length && el('p', { className: 'review', textContent: `You kept ${chosen.filter(([, m]) => m === 'keep').length} of ${chosen.length}. ${data.owner} kept ${chosen.filter(([a]) => a === 'keep').length}. ${same === chosen.length ? 'You agreed on everything.' : `You agreed on ${same}.`}` }),
       el('p', { className: 'review', textContent: 'Somebody already built these. They only needed someone to try them.' }),
       el('div', { className: 'answer' },
-        open && el('a', { className: 'btn btn-primary btn-lg', href: open.open, target: '_blank', rel: 'noopener noreferrer', textContent: `Open ${open.name}, live` }),
-        el('a', { className: `btn btn-${open ? 'secondary' : 'primary'} btn-lg`, href: '../repos', textContent: `See all ${data.stars.toLocaleString('en')}` }), again));
+        open && el('a', { className: 'btn btn-secondary btn-lg', href: open.open, target: '_blank', rel: 'noopener noreferrer', textContent: `Open ${open.name}, live` }),
+        el('a', { className: 'btn btn-secondary btn-lg', href: '../repos', textContent: `See all ${data.stars.toLocaleString('en')} of ${data.owner}'s` }), again));
     await choose([{ node: again, value: 1 }]);
   }
 }

@@ -375,3 +375,37 @@ func TestASearchNamesWhatItFinds(t *testing.T) {
 		t.Fatal("too many to name should stay squares")
 	}
 }
+
+func TestTheReplayBeginsWithWhatCanBeOpened(t *testing.T) {
+	f := newFly(t)
+	a := newApp(t, f, says(Answer{Claim: needsSecret}), star("a/locked"), star("a/works"), star("a/open"))
+	first := try(t, a, "a/locked")
+	a.Model = says(claimsWorks)
+	second, third := try(t, a, "a/works"), try(t, a, "a/open")
+	for _, x := range []Tryout{first, second, third} {
+		a.Store.Publish(x.ID, true)
+	}
+	a.Store.Decide(second.ID, keep, time.Now())
+	a.Store.Decide(third.ID, keep, time.Now())
+	a.Store.Show(third.ID, true)
+	r, err := a.Replay()
+	if err != nil || len(r.Tryouts) != 3 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	if x := r.Tryouts; x[0].Repo != "a/open" || x[1].Repo != "a/works" || x[2].Repo != "a/locked" || x[1].Open != "" {
+		t.Fatalf("in the wrong order: %+v", x)
+	}
+	b := newBrowser(t, a)
+	if page := b.get(strings.TrimPrefix(r.Tryouts[0].Open, "..")); !strings.Contains(page, "Waking Hello") {
+		t.Fatalf("a Visitor can't open it at %s", r.Tryouts[0].Open)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	now := time.Now()
+	for d, want := range map[int]string{0: "today", 1: "1 day ago", 137: "4 months ago", 731: "2 years ago", 1064: "almost 3 years ago", 1352: "more than 3 years ago", 3650: "10 years ago"} {
+		if got := ago(now.AddDate(0, 0, -d), now); got != want {
+			t.Errorf("%d days are %q, want %q", d, got, want)
+		}
+	}
+}

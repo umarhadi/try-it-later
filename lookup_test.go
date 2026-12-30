@@ -50,7 +50,7 @@ func TestAVisitorLooksSomebodyUp(t *testing.T) {
 	sees("/user/stars?name=Fan", "GitHub didn")
 	down = false // so a failure isn't remembered
 	for range 3 {
-		sees("/user/stars?name=Fan", "has starred 2 public repos since 2 March 2019", "<b>1</b> of them", "Web apps: 1, Command line tools: 0", "b/app, Web app, could be tried", "&lt;script&gt;")
+		sees("/user/stars?name=Fan", "has starred 2 public repos since 2 March 2019", "<b>1</b> of them", "Web apps: 1, Command line tools: 0", "b/app, Web app, could be tried", "Did you ever try this one?", "&lt;script&gt;")
 	}
 	if asked != 2 {
 		t.Fatalf("asked GitHub %d times", asked)

@@ -122,6 +122,9 @@
 {{define "stars"}}<div id="tiles">{{with .Say}}<p class="say" role="status">{{.}}</p>{{end}}
 {{- if .Years}}<p>{{if .Cut}}These are the newest {{many .Stars "public repo"}} that <a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> starred, going back to {{date .Since}}.
 {{- else}}<a class="link" href="https://github.com/{{.Who}}" target="_blank" rel="noopener noreferrer">{{.Who}}</a> has starred {{many .Stars "public repo"}} since {{date .Since}}.{{end}} <b>{{.Fits}}</b> of them look like something the agent could try.{{if .Fits}} {{range $i, $kind := list "web" "cli" "library"}}{{if $i}}, {{end}}{{kinds $kind}}: {{index $.PerKind $kind}}{{end}}.{{end}}</p>
+{{with .Oldest}}<section class="more"><h2>Did you ever try {{if eq (len .) 1}}this one{{else}}these{{end}}?</h2><ul>
+{{- range .}}<li><a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer">{{.Repo}}</a> starred {{ago .Starred}}{{with .Description}}. {{.}}{{end}}</li>{{end -}}
+</ul></section>{{end}}
 <p class="faint">Each square is one repo, by the year it was starred. The coloured ones could be tried. Pick one to {{if .Owner}}try it{{else}}see it on GitHub{{end}}.</p>{{end}}{{range .Years}}
 <section><h2>{{.Year}} <small>{{len .Tiles}}</small></h2><div class="tiles">
 {{- range .Tiles}}<a href="https://github.com/{{.Repo}}" target="_blank" rel="noopener noreferrer" class="tile{{if .RunsWith}} fits{{end}}" title="{{.Repo}}{{with .Description}}: {{.}}{{end}}" aria-label="{{.Repo}}{{with .Kind}}, {{kind .}}, could be tried{{end}}"{{if $.Owner}} hx-get="/star?repo={{.Repo}}&from={{$.Who}}" hx-target="#panel" hx-swap="innerHTML show:window:none"{{end}}></a>{{end -}}

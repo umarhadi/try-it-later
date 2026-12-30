@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -75,6 +76,11 @@ func (s *Site) user(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Since = x.Starred
 		v.add(Tile{Star: x})
+	}
+	for _, x := range slices.Backward(stars) {
+		if x.Kind() != "" && !x.Dull() && len(v.Oldest) < 3 {
+			v.Oldest = append(v.Oldest, x)
+		}
 	}
 	v.Stars, v.Cut = len(stars), len(stars) > newest-50 // some of a full list may be private
 	s.show(w, r, "stars", v)

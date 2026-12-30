@@ -28,6 +28,8 @@ Two kinds of Sprite, and only one of them is trusted.
 
 Every failure is counted on the dashboard too.
 
+**The replay** is where a visitor lands. It plays back a few real runs, sped up, with the failures among them. An app that I opened to visitors can be used right there. It ends with a box for your own GitHub username.
+
 **What there is to open** depends on what the repo is. The agent decides that after reading it.
 
 | | What I open | What code checks first |
@@ -39,7 +41,7 @@ Every failure is counted on the dashboard too.
 
 For all four, code opens the page before and after a sleep. The terminal and the code page are for me only, since anyone who opens them can run anything on that Sprite. They hold no secrets, but their address is only hard to guess, not locked.
 
-**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, and which of those the agent could try. Visitors only look. Signed in, I can also have the agent try one of them, even one that the code would skip, since it only guesses from the names of files. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
+**Not only my stars.** On the dashboard, anyone can type a GitHub username and see what that person starred, which of those the agent could try, and the three oldest of them. Visitors only look. Signed in, I can also have the agent try one of them, even one that the code would skip, since it only guesses from the names of files. It takes about 30 requests to GitHub for 1,000 stars, which is the most it reads. GitHub allows thousands an hour, but the nights need some too, so there are at most 60 lookups an hour and an answer is kept for a day.
 
 ## Run your own
 

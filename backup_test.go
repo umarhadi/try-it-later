@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -343,5 +344,26 @@ func TestACrashWhileBuilding(t *testing.T) {
 	a.tidy(t.Context(), false)
 	if got, _ = a.Store.Tryout(got.ID); len(f.benches) != 1 || got.Bench != "bench-b-new" || !got.Backup.Worked() {
 		t.Fatalf("got %+v, Benches %v", got, f.benches)
+	}
+}
+
+func TestArchivingGoesOnAfterTheOwnerLeft(t *testing.T) {
+	f := newFly(t)
+	newBox(t)
+	a := newApp(t, f, says(claimsWorks), star("a/b"))
+	got := try(t, a, "a/b")
+	a.Store.Decide(got.ID, keep, time.Now())
+	a.saveBackups(t.Context())
+	b := newBrowser(t, a)
+	b.signIn()
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	r := httptest.NewRequestWithContext(left, "POST", "/archive", strings.NewReader(form(got).Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("Cookie", cookieName+"="+b.cookie)
+	b.site.ServeHTTP(httptest.NewRecorder(), r)
+	if len(f.benches) != 0 {
+		t.Fatalf("it stopped halfway: %v", f.benches)
 	}
 }

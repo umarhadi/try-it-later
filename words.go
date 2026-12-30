@@ -35,6 +35,10 @@ func ago(then, now time.Time) string {
 		return some(d, "day") + " ago"
 	case d < 730:
 		return some(d/30, "month") + " ago"
+	case d%365 >= 270:
+		return "almost " + some(d/365+1, "year") + " ago"
+	case d%365 >= 90:
+		return "more than " + some(d/365, "year") + " ago"
 	default:
 		return some(d/365, "year") + " ago"
 	}
