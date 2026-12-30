@@ -180,7 +180,8 @@ func archived(t *testing.T) (*fly, *box, *App, *browser, Tryout) {
 	b := newBrowser(t, a)
 	b.signIn()
 	b.send("POST", "/decide", form(got, "what", keep))
-	until(t, "Keep saves the backup", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Backup.Saved.IsZero() })
+	until(t, "Keep tests the backup", func() bool { k, _ := a.Store.Tryout(got.ID); return k.Backup.Tested > 0 })
+	f.slept = false
 	b.cookie, b.was = "", b.cookie
 	for _, path := range []string{"/repos?star=a/b", "/repos?kept=1"} {
 		if page := b.get(path); strings.Contains(strings.ToLower(page), "archived") {
@@ -317,7 +318,7 @@ func TestPackingNeedsTheKitItself(t *testing.T) {
 	if w := b.send("POST", "/archive", form(got)); w.Code != 409 || len(f.benches) != 1 {
 		t.Fatalf("answered %d, Benches %v", w.Code, f.benches)
 	}
-	until(t, "the backup is saved again", func() bool { k, _ := a.Store.Tryout(got.ID); return !k.Backup.Saved.IsZero() })
+	until(t, "the backup is saved and tested again", func() bool { k, _ := a.Store.Tryout(got.ID); return k.Backup.Tested > 0 })
 	x.set(func() { x.down = true })
 	if w := b.send("POST", "/archive", form(got)); w.Code != 500 || len(f.benches) != 1 {
 		t.Fatalf("with Box down, it answered %d, Benches %v", w.Code, f.benches)
@@ -366,4 +367,78 @@ func TestArchivingGoesOnAfterTheOwnerLeft(t *testing.T) {
 	if len(f.benches) != 0 {
 		t.Fatalf("it stopped halfway: %v", f.benches)
 	}
+}
+
+func TestABackupIsTestedOnAnotherBench(t *testing.T) {
+	f, x := newFly(t), newBox(t)
+	a := newApp(t, f, says(claimsWorks), star("a/b"))
+	got := try(t, a, "a/b")
+	b := newBrowser(t, a)
+	b.signIn()
+	const proof, warning = "Its backup in Box works", "don't archive it yet"
+	tested := func(want string) {
+		t.Helper()
+		k, _ := a.Store.Tryout(got.ID)
+		if _, there := f.benches[got.Bench]; !there || len(f.benches) != 1 || k.Bench != got.Bench || k.URL != got.URL || k.Backup.Bench != "" || !k.Backup.Started.IsZero() {
+			t.Fatalf("the app itself was touched, or a Bench is left: %+v, %v", k, f.benches)
+		}
+		if page := b.get("/today"); !strings.Contains(page, want) || strings.Contains(page, "Restored from Box in") {
+			t.Fatalf("the Owner doesn't read %q", want)
+		}
+		b.cookie, b.was = "", b.cookie
+		if page := b.get("/repos?star=a/b"); strings.Contains(page, warning) || strings.Contains(page, proof) != (want == proof) {
+			t.Fatal("a Visitor reads the wrong thing")
+		}
+		b.cookie = b.was
+	}
+
+	f.setup = 1
+	a.Store.Decide(got.ID, keep, time.Now())
+	a.SendBackups(t.Context())
+	tested(warning)
+	if page := b.get("/today"); !strings.Contains(page, "a package is gone") || !strings.Contains(page, "without a working backup?") {
+		t.Fatal("the Owner isn't told why, or isn't asked before archiving")
+	}
+
+	f.setup = 0
+	a.SendBackups(t.Context())
+	tested(proof)
+	forks := func() (n int) {
+		for _, c := range f.calls {
+			if strings.HasSuffix(c, "/fork") {
+				n++
+			}
+		}
+		return n
+	}
+	before := forks()
+	if a.SendBackups(t.Context()); forks() != before {
+		t.Fatal("it was tested again")
+	}
+	a.Store.Publish(got.ID, true)
+	if r, _ := a.Replay(); len(r.Tryouts) != 1 || r.Tryouts[0].Rebuilt == "" {
+		t.Fatalf("the Replay doesn't tell: %+v", r)
+	}
+
+	a.Store.SaveProof(got.ID, 0, "it was bad") // so that it is tested once more
+	x.set(func() { x.down = true })
+	a.SendBackups(t.Context())
+	tested(warning) // an outage says nothing about a backup
+	x.set(func() { x.down = false; delete(x.names, "102/start.sh") })
+	a.SendBackups(t.Context())
+	if k, _ := a.Store.Tryout(got.ID); !k.Backup.Saved.IsZero() || k.Backup.Fault != "" {
+		t.Fatalf("a backup with a missing file isn't saved again: %+v", k.Backup)
+	}
+	a.SendBackups(t.Context())
+	tested(proof)
+
+	k, _ := a.Store.Tryout(got.ID) // it crashed in the middle of a test
+	f.benches["bench-b-lost"] = false
+	k.Backup.Started, k.Backup.Bench = time.Now(), "bench-b-lost"
+	a.Store.SaveRestore(k)
+	if live, _ := (&Site{App: a}).nowRunning(); live == nil || !strings.HasPrefix(live.Say, "Testing its backup") {
+		t.Fatalf("the page says %+v", live)
+	}
+	a.tidy(t.Context(), false)
+	tested(proof)
 }

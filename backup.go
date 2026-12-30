@@ -21,10 +21,12 @@ import (
 
 // Backup is what Box and we know about restoring an app without the agent.
 type Backup struct {
-	Saved          time.Time // zero until all of it is in Box
-	Started, Ended time.Time // the last time it was restored
-	Bench          string    // where that happens, until the app moves in or the Bench is destroyed
-	Say            string    // what it is doing, and after a failure, why. Empty if it worked
+	Saved          time.Time     // zero until all of it is in Box
+	Started, Ended time.Time     // the last time it was restored
+	Bench          string        // where that happens, until the app moves in or the Bench is destroyed
+	Say            string        // what it is doing, and after a failure, why. Empty if it worked
+	Tested         time.Duration // how long it took to restore it on another computer, or 0 if nobody has tried
+	Fault          string        // why that didn't work
 }
 
 func (b Backup) Took() time.Duration { return b.Ended.Sub(b.Started) }
@@ -123,6 +125,56 @@ func (a *App) saveBackup(ctx context.Context, t Tryout) error {
 		return err
 	}
 	return a.Store.BackupSaved(t.ID, time.Now())
+}
+
+// SendBackups saves what was kept, and tests the new backups.
+func (a *App) SendBackups(ctx context.Context) {
+	defer stayAwake(ctx)()
+	a.saveBackups(ctx)
+	release, err := a.alone()
+	if err != nil {
+		return // something else is running, so the next Night tests them
+	}
+	defer release()
+	a.rehearse(ctx)
+}
+
+// rehearse restores every new backup once, on a Bench that is destroyed again, so that Archive never relies on one that nobody has tried.
+// What failed is tested again on the next Night. The caller holds the lock of alone, as for a Restore.
+func (a *App) rehearse(ctx context.Context) {
+	all, err := a.Store.tryouts(`WHERE outcome = ? AND decision = ? AND bench != '' AND saved IS NOT NULL AND restore_started = 0 AND restore_bench = '' AND (tested IS NULL OR fault != '')`, works, keep)
+	if err != nil {
+		log.Printf("testing backups: %v", err)
+		return
+	}
+	for _, t := range all {
+		if err := a.rehearsal(ctx, t); err != nil {
+			log.Printf("testing the backup of %s: %v", t.Repo, err)
+		}
+	}
+}
+
+func (a *App) rehearsal(ctx context.Context, t Tryout) error {
+	saved, started := t.Backup.Saved, time.Now()
+	t.Backup = Backup{Saved: saved, Started: started, Say: "Downloading the backup from Box"}
+	if err := a.Store.SaveRestore(t); err != nil {
+		return err
+	}
+	fault, err := a.restore(ctx, &t) // t is a copy, so the app itself stays where it is
+	took := time.Since(started)
+	after, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer done()
+	a.destroyRestored(after, &t)
+	t.Backup = Backup{Saved: saved, Bench: t.Backup.Bench}
+	if err := a.Store.SaveRestore(t); err != nil {
+		return err
+	}
+	if errors.Is(err, errNoBackup) {
+		return errors.Join(err, a.Store.BackupLost(t.ID)) // the next Night saves it again
+	} else if err != nil {
+		return err
+	}
+	return a.Store.SaveProof(t.ID, took, fault)
 }
 
 var commitHash = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -299,7 +351,7 @@ func (a *App) Restore(ctx context.Context, id int64, ready func()) error {
 	defer done()
 	t.Backup.Say, t.Backup.Ended = why, time.Now()
 	if why == "" {
-		if err := a.Store.SaveRun(t); err != nil {
+		if err := errors.Join(a.Store.SaveRun(t), a.Store.SaveProof(id, t.Backup.Took(), "")); err != nil {
 			return err
 		}
 		t.Backup.Bench = ""

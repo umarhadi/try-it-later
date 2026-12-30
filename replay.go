@@ -40,6 +40,8 @@ type ReplayItem struct {
 	Voice   string       `json:"voice"`             // the Review, read aloud. It may not be there
 	Learned []string     `json:"learned,omitempty"` // the repos whose fixes the agent was shown
 	Open    string       `json:"open,omitempty"`    // only for an app on show
+	Wish    string       `json:"wish,omitempty"`    // what the Owner had asked for
+	Rebuilt string       `json:"rebuilt,omitempty"` // how long it took to restore its backup
 }
 
 type ReplayStep struct {
@@ -84,6 +86,10 @@ func (a *App) Replay() (Replay, error) {
 			Seconds: int(length.Round(time.Second).Seconds()), Took: took(length), Outcome: t.Outcome, Line: t.Line, Review: t.Review, Chose: t.Decision, Learned: learnedFrom(hints), Voice: fmt.Sprintf("../voice/%d.mp3", t.ID)}
 		if t.Shot != "" {
 			x.Shot, x.Accent = "../shots/"+t.Shot, t.Accent
+		}
+		x.Wish = t.Wish
+		if t.Backup.Tested > 0 && t.Backup.Fault == "" {
+			x.Rebuilt = took(t.Backup.Tested)
 		}
 		if t.OnShow && t.Bench != "" {
 			x.Open = fmt.Sprintf("../app?id=%d", t.ID) // through the dashboard, which wakes it and says so

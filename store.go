@@ -42,6 +42,7 @@ type Tryout struct {
 	Kind                        string    // web, cli or library, once the agent has said so
 	Examples                    []Example // what a terminal or a code page shows. Empty if there is a real page
 	Backup                      Backup
+	Wish                        string // what the Owner had asked for, if that is why a Night picked it
 }
 
 // Waited is how many days the Star waited for this.
@@ -88,6 +89,9 @@ CREATE TABLE IF NOT EXISTS backups(backup_of INTEGER PRIMARY KEY, saved INTEGER,
 CREATE TABLE IF NOT EXISTS borrowed(tryout INTEGER PRIMARY KEY, who TEXT);
 CREATE TABLE IF NOT EXISTS demos(tryout INTEGER PRIMARY KEY, kind TEXT, examples TEXT);
 CREATE TABLE IF NOT EXISTS lookups(who TEXT, asked INTEGER, stars TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS indexed(repo TEXT PRIMARY KEY, hash TEXT);
+CREATE TABLE IF NOT EXISTS wishes(granted_by INTEGER PRIMARY KEY, wish TEXT);
+CREATE TABLE IF NOT EXISTS proofs(proof_of INTEGER PRIMARY KEY, tested INTEGER, fault TEXT);
 CREATE TABLE IF NOT EXISTS hints(tryout INTEGER, repo TEXT, problem TEXT, fix TEXT, PRIMARY KEY(tryout, problem));`
 
 // openStore opens the one file that the dashboard and a Night share, each from its own process.
@@ -220,13 +224,13 @@ func (s *Store) Pickable() ([]Star, error) {
 }
 
 const tryoutColumns = `id, night, repo, starred, started, ended, outcome, name, line, review, commit_id, port, commands, bench, url, shot, accent, decision, decided, published, on_show, lessons,
-  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, ''), COALESCE(who, ''), COALESCE(kind, ''), COALESCE(examples, '[]')`
+  COALESCE(saved, 0), COALESCE(restore_started, 0), COALESCE(restore_ended, 0), COALESCE(restore_bench, ''), COALESCE(restore_say, ''), COALESCE(who, ''), COALESCE(kind, ''), COALESCE(examples, '[]'), COALESCE(wish, ''), COALESCE(tested, 0), COALESCE(fault, '')`
 
 // Tryouts returns the newest first.
 func (s *Store) Tryouts() ([]Tryout, error) { return s.tryouts(`ORDER BY id DESC`) }
 
 func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
-	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id LEFT JOIN borrowed ON borrowed.tryout = id LEFT JOIN demos ON demos.tryout = id `+where, args...)
+	rows, err := s.db.Query(`SELECT `+tryoutColumns+` FROM tryouts LEFT JOIN backups ON backup_of = id LEFT JOIN borrowed ON borrowed.tryout = id LEFT JOIN demos ON demos.tryout = id LEFT JOIN wishes ON granted_by = id LEFT JOIN proofs ON proof_of = id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -234,15 +238,16 @@ func (s *Store) tryouts(where string, args ...any) ([]Tryout, error) {
 	var all []Tryout
 	for rows.Next() {
 		var t Tryout
-		var starred, started, ended, decided, saved, restoreStarted, restoreEnded int64
+		var starred, started, ended, decided, saved, restoreStarted, restoreEnded, tested int64
 		var lessons, examples string
 		if err := rows.Scan(&t.ID, &t.Night, &t.Repo, &starred, &started, &ended, &t.Outcome, &t.Name, &t.Line, &t.Review, &t.Commit, &t.Port, &t.Commands,
 			&t.Bench, &t.URL, &t.Shot, &t.Accent, &t.Decision, &decided, &t.Published, &t.OnShow, &lessons,
-			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say, &t.From, &t.Kind, &examples); err != nil {
+			&saved, &restoreStarted, &restoreEnded, &t.Backup.Bench, &t.Backup.Say, &t.From, &t.Kind, &examples, &t.Wish, &tested, &t.Backup.Fault); err != nil {
 			return nil, err
 		}
 		t.Starred, t.Started, t.Ended, t.Decided = at(starred), at(started), at(ended), at(decided)
 		t.Backup.Saved, t.Backup.Started, t.Backup.Ended = at(saved), at(restoreStarted), at(restoreEnded)
+		t.Backup.Tested = time.Duration(tested) * time.Millisecond
 		if err := errors.Join(json.Unmarshal([]byte(lessons), &t.Lessons), json.Unmarshal([]byte(examples), &t.Examples)); err != nil {
 			return nil, err
 		}
@@ -295,7 +300,12 @@ func (s *Store) BackupSaved(id int64, when time.Time) error {
 
 // BackupLost records that the backup in Box isn't whole, so it is saved again.
 func (s *Store) BackupLost(id int64) error {
-	return s.exec(`UPDATE backups SET saved=NULL WHERE backup_of=?`, id)
+	return errors.Join(s.exec(`UPDATE backups SET saved=NULL WHERE backup_of=?`, id), s.exec(`DELETE FROM proofs WHERE proof_of=?`, id))
+}
+
+// SaveProof records that a backup was restored in this time, or why that didn't work.
+func (s *Store) SaveProof(id int64, took time.Duration, fault string) error {
+	return s.exec(`INSERT OR REPLACE INTO proofs VALUES(?,?,?)`, id, max(1, took.Milliseconds()), fault)
 }
 
 // SaveRestore stores how restoring it is going.
@@ -308,10 +318,66 @@ func (s *Store) StartTryout(t *Tryout) error {
 	if err != nil {
 		return err
 	}
-	if t.ID, err = r.LastInsertId(); err != nil || t.From == "" {
+	if t.ID, err = r.LastInsertId(); err != nil {
 		return err
 	}
-	return s.exec(`INSERT INTO borrowed VALUES(?,?)`, t.ID, t.From)
+	if t.Wish != "" {
+		err = s.exec(`INSERT INTO wishes VALUES(?,?)`, t.ID, t.Wish)
+	}
+	if t.From != "" {
+		err = errors.Join(err, s.exec(`INSERT INTO borrowed VALUES(?,?)`, t.ID, t.From))
+	}
+	return err
+}
+
+// Wish is what the Owner wants the next Nights to look for, or "". It is kept under 0, which is no Tryout.
+func (s *Store) Wish() (wish string, err error) {
+	err = s.db.QueryRow(`SELECT wish FROM wishes WHERE granted_by = 0`).Scan(&wish)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return wish, err
+}
+
+func (s *Store) SaveWish(wish string) error {
+	return s.exec(`INSERT OR REPLACE INTO wishes VALUES(0,?)`, wish)
+}
+
+// WishGranted forgets the wish, unless the Owner has made another one meanwhile.
+func (s *Store) WishGranted(wish string) error {
+	return s.exec(`DELETE FROM wishes WHERE granted_by = 0 AND wish = ?`, wish)
+}
+
+// Indexed returns a hash of what Pinecone has about each Star.
+func (s *Store) Indexed() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT repo, hash FROM indexed`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	has := map[string]string{}
+	for rows.Next() {
+		var repo, hash string
+		if err := rows.Scan(&repo, &hash); err != nil {
+			return nil, err
+		}
+		has[repo] = hash
+	}
+	return has, rows.Err()
+}
+
+func (s *Store) SaveIndexed(records []Record) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range records {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO indexed VALUES(?,?)`, r.Repo, hash([]byte(r.Text))); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SaveRun stores what the Tryout itself finds out. The Owner's choices are stored apart, so neither overwrites the other.

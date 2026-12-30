@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -19,6 +20,8 @@ type Star struct {
 	Repo, Description, Language, RunsWith string
 	Starred                               time.Time
 	From                                  string // the GitHub user who starred it, or empty for the Owner
+	About                                 string `json:"-"` // its topics and the start of its README, to search in. Only for the Owner's, right after they are read
+	Wish                                  string `json:"-"` // what the Owner had asked for, if a Night picked it for that
 }
 
 // GitHub is reached through a Sprites connector, so there is no key here. Token is only for a developer's own computer.
@@ -45,7 +48,7 @@ func (g *GitHub) send(ctx context.Context, path string, body, out any) error {
 	if g.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.Token)
 	}
-	res, err := g.HTTP.Do(req)
+	res, err := again(g.HTTP, req)
 	if err != nil {
 		return err
 	}
@@ -82,7 +85,7 @@ func (g *GitHub) Scan(ctx context.Context, who string) ([]Star, error) {
 		path = "/users/" + who + "/starred"
 	}
 	var stars []Star
-	var look []repoInfo
+	var look, public []repoInfo
 	for page := 1; who == "" || page <= newest/100; page++ {
 		var batch []struct {
 			Starred time.Time `json:"starred_at"`
@@ -104,6 +107,7 @@ func (g *GitHub) Scan(ctx context.Context, who string) ([]Star, error) {
 				look = append(look, r)
 			}
 			stars = append(stars, x)
+			public = append(public, r)
 		}
 	}
 	runsWith, err := g.runsWith(ctx, look)
@@ -112,6 +116,15 @@ func (g *GitHub) Scan(ctx context.Context, who string) ([]Star, error) {
 	}
 	for i := range stars {
 		stars[i].RunsWith = runsWith[stars[i].Repo]
+	}
+	if who == "" {
+		about, err := g.about(ctx, public)
+		if err != nil {
+			log.Printf("reading what the Stars are about: %v", err) // they can still be tried
+		}
+		for i := range stars {
+			stars[i].About = about[stars[i].Repo]
+		}
 	}
 	return stars, nil
 }
@@ -163,15 +176,15 @@ func (s Star) Kind() string {
 	return kind
 }
 
-// runsWith looks in each repo for signs that it is a web app, a tool or a library that we could run.
-func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]string, error) {
+// askAbout asks GitHub the same about many repos, 8 batches at a time, and gives each answer to keep. A repo that is blocked or gone has an empty one.
+// It stops at the first error. What was kept until then is still good.
+func askAbout[T any](ctx context.Context, g *GitHub, query string, repos []repoInfo, size int, keep func(r repoInfo, answer T)) error {
 	ctx, giveUp := context.WithCancelCause(ctx)
 	defer giveUp(nil)
-	found := map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
-	for batch := range slices.Chunk(repos, 50) { // GitHub gives up after 10 seconds, and 100 take 9
+	for batch := range slices.Chunk(repos, size) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
@@ -180,15 +193,10 @@ func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]str
 				ids[i] = r.ID
 			}
 			var answer struct {
-				Data struct {
-					Nodes []struct { // empty for a repo that is blocked or gone
-						Top, Src           folder
-						Package, Pyproject struct{ Text string }
-					}
-				}
+				Data   struct{ Nodes []T }
 				Errors []struct{ Message string }
 			}
-			err := g.send(ctx, "/graphql", map[string]any{"query": repoFiles, "variables": map[string]any{"ids": ids}}, &answer)
+			err := g.send(ctx, "/graphql", map[string]any{"query": query, "variables": map[string]any{"ids": ids}}, &answer)
 			if err == nil && len(answer.Data.Nodes) != len(batch) {
 				err = fmt.Errorf("GitHub answered for %d of %d repos: %v", len(answer.Data.Nodes), len(batch), answer.Errors)
 			}
@@ -199,50 +207,91 @@ func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]str
 			mu.Lock()
 			defer mu.Unlock()
 			for i, n := range answer.Data.Nodes {
-				var signs []string
-				for _, f := range n.Top.Entries {
-					if runnable[strings.ToLower(f.Name)] {
-						signs = append(signs, f.Name)
-					}
-				}
-				var pkg struct {
-					Name                              string
-					Private                           bool
-					Scripts                           map[string]any
-					Bin, Main, Module, Exports, Types any
-				}
-				if json.Unmarshal([]byte(n.Package.Text), &pkg) == nil { // a broken package.json is no reason to run it
-					for _, s := range []string{"dev", "start"} {
-						if pkg.Scripts[s] != nil {
-							signs = append(signs, "npm:"+s)
-						}
-					}
-				}
-				words := strings.NewReplacer("-", " ", "_", " ", "/", " ", ".", " ").Replace(batch[i].Name) + " " + batch[i].Description
-				if !notForHere.MatchString(words) {
-					add := func(sign string, yes bool) {
-						if yes {
-							signs = append(signs, sign)
-						}
-					}
-					python, rust, golang := n.Pyproject.Text, n.Top.has("Cargo.toml"), n.Top.has("go.mod")
-					add("npm:bin", pkg.Bin != nil)
-					add("main.go", golang && n.Top.has("main.go"))
-					add("cmd", golang && n.Top.has("cmd"))
-					add("main.rs", rust && n.Src.has("main.rs"))
-					add("py:scripts", strings.Contains(python, "[project.scripts]") || strings.Contains(python, "[tool.poetry.scripts]"))
-					add("package.json", !pkg.Private && pkg.Name != "" && (pkg.Main != nil || pkg.Module != nil || pkg.Exports != nil || pkg.Types != nil))
-					add("go.mod", golang)
-					add("Cargo.toml", rust)
-					add("pyproject.toml", python != "")
-					add("setup.py", n.Top.has("setup.py"))
-				}
-				found[batch[i].Name] = strings.Join(signs, " ")
+				keep(batch[i], n)
 			}
 		})
 	}
 	wg.Wait()
-	return found, context.Cause(ctx)
+	return context.Cause(ctx)
+}
+
+// repoAbout is apart from repoFiles, because GitHub answers 502 when it has to do both at once.
+const repoAbout = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Repository {
+	topics: repositoryTopics(first: 12) { nodes { topic { name } } }
+	readme: object(expression: "HEAD:README.md") { ... on Blob { text } } } } }`
+
+var markup = regexp.MustCompile("(?s)<[^>]*>|!\\[[^\\]]*\\]\\([^)]*\\)|\\]\\([^)]*\\)|[#*`|\\[\\]]+")
+
+// about reads the topics and the start of the README of each repo.
+func (g *GitHub) about(ctx context.Context, repos []repoInfo) (map[string]string, error) {
+	type answer struct {
+		Topics struct {
+			Nodes []struct{ Topic struct{ Name string } }
+		}
+		Readme struct{ Text string }
+	}
+	found := map[string]string{}
+	err := askAbout(ctx, g, repoAbout, repos, 25, func(r repoInfo, n answer) {
+		var words []string
+		for _, x := range n.Topics.Nodes {
+			words = append(words, x.Topic.Name)
+		}
+		readme := strings.ToValidUTF8(n.Readme.Text[:min(len(n.Readme.Text), 8000)], "")
+		words = append(words, strings.Fields(markup.ReplaceAllString(readme, " "))...)
+		found[r.Name] = clip(strings.Join(words, " "), 700)
+	})
+	return found, err
+}
+
+// runsWith looks in each repo for signs that it is a web app, a tool or a library that we could run.
+func (g *GitHub) runsWith(ctx context.Context, repos []repoInfo) (map[string]string, error) {
+	type answer struct {
+		Top, Src           folder
+		Package, Pyproject struct{ Text string }
+	}
+	found := map[string]string{}
+	err := askAbout(ctx, g, repoFiles, repos, 50, func(r repoInfo, n answer) { // GitHub gives up after 10 seconds, and 100 take 9
+		var signs []string
+		for _, f := range n.Top.Entries {
+			if runnable[strings.ToLower(f.Name)] {
+				signs = append(signs, f.Name)
+			}
+		}
+		var pkg struct {
+			Name                              string
+			Private                           bool
+			Scripts                           map[string]any
+			Bin, Main, Module, Exports, Types any
+		}
+		if json.Unmarshal([]byte(n.Package.Text), &pkg) == nil { // a broken package.json is no reason to run it
+			for _, s := range []string{"dev", "start"} {
+				if pkg.Scripts[s] != nil {
+					signs = append(signs, "npm:"+s)
+				}
+			}
+		}
+		words := strings.NewReplacer("-", " ", "_", " ", "/", " ", ".", " ").Replace(r.Name) + " " + r.Description
+		if !notForHere.MatchString(words) {
+			add := func(sign string, yes bool) {
+				if yes {
+					signs = append(signs, sign)
+				}
+			}
+			python, rust, golang := n.Pyproject.Text, n.Top.has("Cargo.toml"), n.Top.has("go.mod")
+			add("npm:bin", pkg.Bin != nil)
+			add("main.go", golang && n.Top.has("main.go"))
+			add("cmd", golang && n.Top.has("cmd"))
+			add("main.rs", rust && n.Src.has("main.rs"))
+			add("py:scripts", strings.Contains(python, "[project.scripts]") || strings.Contains(python, "[tool.poetry.scripts]"))
+			add("package.json", !pkg.Private && pkg.Name != "" && (pkg.Main != nil || pkg.Module != nil || pkg.Exports != nil || pkg.Types != nil))
+			add("go.mod", golang)
+			add("Cargo.toml", rust)
+			add("pyproject.toml", python != "")
+			add("setup.py", n.Top.has("setup.py"))
+		}
+		found[r.Name] = strings.Join(signs, " ")
+	})
+	return found, err
 }
 
 var dull = regexp.MustCompile(`(?i)\b(template|starter|boilerplate|framework|theme|scaffold|skeleton|kickstart)s?\b`)

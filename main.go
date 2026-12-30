@@ -3,6 +3,7 @@
 //	try-it-later stars              read the Owner's Stars from GitHub
 //	try-it-later try owner/repo     try one Star now
 //	try-it-later night [--by-hand]  try Stars until one works. The timer runs this.
+//	try-it-later backups            save the kept apps to Box, and test the new backups
 //	try-it-later serve              the dashboard, on port 8080
 //	try-it-later password < FILE    turn a password into the hash that goes in data/password
 package main
@@ -100,10 +101,13 @@ func run(ctx context.Context, dir, base, model string, args []string) error {
 		return nil
 	case command == "night" || command == "night --by-hand":
 		return a.Night(ctx, command != "night", func() {})
+	case command == "backups":
+		a.SendBackups(ctx)
+		return nil
 	case command == "serve":
 		return serve(ctx, a)
 	}
-	return errors.New("usage: try-it-later [-data FOLDER] stars | try OWNER/REPO | night [--by-hand] | serve | password")
+	return errors.New("usage: try-it-later [-data FOLDER] stars | try OWNER/REPO | night [--by-hand] | backups | serve | password")
 }
 
 func serve(ctx context.Context, a *App) error {

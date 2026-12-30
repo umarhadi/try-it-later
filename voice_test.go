@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +64,45 @@ func TestAReviewCanBeHeard(t *testing.T) {
 	b.signIn()
 	if got := hear(one.ID); got == "404" || b.send("GET", picture, nil).Code != 200 {
 		t.Fatal("the Owner can't")
+	}
+}
+
+func TestAWishCanBeSaid(t *testing.T) {
+	said := "Sebuah game kecil."
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sound, _ := io.ReadAll(r.Body); r.URL.Path != "/v1/listen" || string(sound) != "a voice" || r.Header.Get("Content-Type") != "audio/mp4" || r.FormValue("detect_language") != "true" {
+			t.Errorf("a bad request: %s %q", r.URL, sound)
+		}
+		fmt.Fprintf(w, `{"results":{"channels":[{"alternatives":[{"transcript":%q}]}]}}`, said)
+	}))
+	defer s.Close()
+	t.Setenv("DEEPGRAM_GATEWAY", s.URL)
+	b := newBrowser(t, newApp(t, newFly(t), nil))
+	say := func(sound string) (int, string) {
+		r := httptest.NewRequest("POST", "/hear", strings.NewReader(sound))
+		r.Header.Set("Content-Type", "audio/mp4")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Cookie", cookieName+"="+b.cookie)
+		w := httptest.NewRecorder()
+		b.site.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if code, _ := say("a voice"); code != 403 {
+		t.Fatalf("a Visitor was heard: %d", code)
+	}
+	b.signIn()
+	if code, text := say("a voice"); code != 200 || text != "Sebuah game kecil" {
+		t.Fatalf("%d %q", code, text)
+	}
+	if code, _ := say(strings.Repeat("long ", 1<<20)); code != 400 {
+		t.Fatalf("a recording of 5 MB answered %d", code)
+	}
+	said = ""
+	if code, _ := say("a voice"); code != 422 {
+		t.Fatalf("silence answered %d", code)
+	}
+	s.Close()
+	if code, _ := say("a voice"); code != 502 {
+		t.Fatalf("without Deepgram it answered %d", code)
 	}
 }

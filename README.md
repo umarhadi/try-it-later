@@ -19,12 +19,12 @@ Two kinds of Sprite, and only one of them is trusted.
 | Holds | The connectors, the Claude login, a token that only works on `bench-` Sprites | Nothing worth stealing |
 
 1. **A timer wakes the control plane** at 01:00. Stars are read through the GitHub connector, so there is no GitHub key on the Sprite. Private repos are dropped before anything is stored. A button on the dashboard reads the stars again at any other time.
-2. **Code picks a star** at random from those with files that could run: a web app, a command line tool or a library. Lists, courses, plugins, phone apps and whatever needs a graphics card are left out.
+2. **Code picks a star** from those with files that could run: a web app, a command line tool or a library. It picks at random, unless I asked for something. I can type "a small game for the browser", or say it: Deepgram writes it down, in English or Indonesian, and Pinecone finds the closest repos I haven't tried. The wish stays until one of them works. Lists, courses, plugins, phone apps and whatever needs a graphics card are left out.
 3. **Claude Code gets it running**, with the Haiku model. Its own tools are switched off. All it can do is run a command on that star's Bench, and say why. It has 40 commands and 25 minutes.
 4. **Code decides if it works**, not the model. It opens the public address, looks at the page in a real browser, puts the Sprite to sleep, wakes it, and looks again. A blank page, an error or an endless "Loading" doesn't count.
 5. **If it works, the night is over** and the Sprite sleeps until I open it. Deepgram reads the agent's review aloud, so I can listen to it over coffee. If not, that Sprite is destroyed and the next star gets its turn, up to five.
-6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. I can then archive the app, which destroys its Sprite. What I saved in the app goes to Box first, and nothing is destroyed until the whole backup has been read back. One click restores it all on a new Sprite, by code alone, and checks it as strictly as the first time.
-7. **What fixed one repo is offered to the next.** Up to three repairs from each repo that ran, even if only up to its sign-in page, are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about, for visitors too: "something to share files".
+6. **If I keep it, a backup goes to Box**: the source as it was, a setup script, a start script, the screenshot and a card with a hash of each. **Then the backup is tested**: code restores it on another Sprite, checks the app there, and destroys that Sprite again. The page says how long that took, or why it failed. After that I can archive the app, which destroys its own Sprite. What I saved in the app goes to Box first, and nothing is destroyed until the whole backup has been read back. One click restores it all on a new Sprite, by code alone, and checks it as strictly as the first time.
+7. **What fixed one repo is offered to the next.** Up to three repairs from each repo that ran, even if only up to its sign-in page, are kept in Pinecone. When a later repo prints a similar error, code shows the agent what helped then. Pinecone also finds a repo by what it's about, from its description, topics and README, for visitors too: "something to share files".
 
 Every failure is counted on the dashboard too.
 
@@ -65,6 +65,8 @@ go run . serve                                  # the dashboard, on localhost:80
 ## What it can't do
 
 - "Works" means that the page opens and shows something. It doesn't mean that every button does.
+- A tested backup means that the app opens again from it. What I save in the app later is only packed when I archive it.
+- A wish finds what is close in meaning, which isn't always what I meant. The page shows the first three before the night starts. English works better, since most READMEs are in English.
 - A tool that passes has done one example. A library's example was picked by the agent, not by its authors.
 - A night skips phone and desktop apps, repos over 100 MB, and whatever needs a graphics card. I can still ask for one by hand, but it will rarely work.
 - Nothing that needs a real account or API key. It says so and moves on.

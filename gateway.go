@@ -49,9 +49,24 @@ func (r refusal) Error() string {
 
 var connectors = &http.Client{Timeout: 2 * time.Minute}
 
+// again makes a request, and once more after a 5xx, because the first call through a connector after a rest often answers 502.
+func again(client *http.Client, req *http.Request) (*http.Response, error) {
+	res, err := client.Do(req)
+	if err != nil || res.StatusCode < 500 {
+		return res, err
+	}
+	res.Body.Close()
+	if req.GetBody != nil {
+		if req.Body, err = req.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	return client.Do(req)
+}
+
 // send makes a request through a connector, which adds the key by itself.
 func send(req *http.Request) ([]byte, error) {
-	res, err := connectors.Do(req)
+	res, err := again(connectors, req)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -19,7 +18,7 @@ const (
 	recordsPath  = "/indexes/try-it-later/records/namespaces/"
 	maxBatch     = 96  // records in one upsert, a limit of Pinecone's
 	alike        = 0.5 // shortcut: a Lesson's lowest score. Of 23 real outputs the 4 failures scored 0.62 or more, the rest 0.44 or less. Look again once there are more Lessons
-	related      = 0.2 // the same for a Star. A search that matches nothing scores about this
+	related      = 0.2 // the same for a Star. A search that matches nothing scores 0.18 or less
 )
 
 // Record is what we keep in Pinecone. Its text is what a search compares with.
@@ -31,25 +30,18 @@ type Record struct {
 	Fix     string `json:"fix,omitempty"`
 }
 
-// askPinecone tries twice, because the first call after a rest answers 502.
-func askPinecone(ctx context.Context, path, kind string, body []byte) (data []byte, err error) {
+func askPinecone(ctx context.Context, path, kind string, body []byte) ([]byte, error) {
 	gateway, err := findGateway(ctx, "pinecone")
 	if err != nil {
 		return nil, err
 	}
-	for range 2 {
-		req, err := http.NewRequestWithContext(ctx, "POST", gateway+recordsPath+path, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Content-Type", kind)
-		req.Header.Set("X-Pinecone-Api-Version", "2025-10")
-		data, err = send(req)
-		if no := (refusal{}); !errors.As(err, &no) || no.status < 500 {
-			break
-		}
+	req, err := http.NewRequestWithContext(ctx, "POST", gateway+recordsPath+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
-	return data, err
+	req.Header.Set("Content-Type", kind)
+	req.Header.Set("X-Pinecone-Api-Version", "2025-10")
+	return send(req)
 }
 
 func upsert(ctx context.Context, space string, records []Record) error {
@@ -73,10 +65,10 @@ type hit struct {
 	Fields Record  `json:"fields"`
 }
 
-// search returns the best matches first.
-func search(ctx context.Context, space, text string, most int) ([]hit, error) {
+// search returns the best matches first, and none from the repo except.
+func search(ctx context.Context, space, text string, most int, except string) ([]hit, error) {
 	body, err := json.Marshal(map[string]any{
-		"query":  map[string]any{"inputs": map[string]string{"text": text}, "top_k": most},
+		"query":  map[string]any{"inputs": map[string]string{"text": text}, "top_k": most, "filter": map[string]any{"repo": map[string]string{"$ne": except}}},
 		"fields": []string{"repo", "problem", "fix"},
 	})
 	if err != nil {
@@ -112,7 +104,7 @@ func (a *App) recall(ctx context.Context, t Tryout, out string) (note string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second) // the Tryout's own time is running
 	defer cancel()
-	hits, err := search(ctx, lessonsSpace, out, 2)
+	hits, err := search(ctx, lessonsSpace, out, 2, t.Repo)
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +115,7 @@ func (a *App) recall(ctx context.Context, t Tryout, out string) (note string, er
 	for _, h := range hits {
 		// Pinecone may still have a repo that was made private since.
 		public := slices.ContainsFunc(stars, func(x Star) bool { return x.Repo == h.Fields.Repo })
-		if h.Score < alike || h.Fields.Repo == t.Repo || !public {
+		if h.Score < alike || !public {
 			continue
 		}
 		isNew, err := a.Store.AddHint(t.ID, Hint{h.Fields.Repo, Lesson{h.Fields.Problem, h.Fields.Fix}})
@@ -150,12 +142,39 @@ func learnedFrom(hints []Hint) (repos []string) {
 	return repos
 }
 
-// indexStars makes every Star findable by what it is about. Sending all of them takes seconds, and catches up after an outage.
-func indexStars(ctx context.Context, stars []Star) error {
-	records := make([]Record, len(stars))
-	for i, s := range stars {
-		name := strings.NewReplacer("/", " ", "-", " ", "_", " ", ".", " ").Replace(s.Repo)
-		records[i] = Record{ID: s.Repo, Text: name + ". " + s.Description, Repo: s.Repo}
+// indexStars makes every Star findable by what it is about. It sends only what has changed since the last time, and so catches up after an outage.
+func (a *App) indexStars(ctx context.Context, stars []Star) error {
+	has, err := a.Store.Indexed()
+	if err != nil {
+		return err
 	}
-	return upsert(ctx, starsSpace, records)
+	var records []Record
+	for _, s := range stars {
+		name := strings.NewReplacer("/", " ", "-", " ", "_", " ", ".", " ").Replace(s.Repo)
+		r := Record{ID: s.Repo, Text: name + ". " + s.Description + ". " + s.About, Repo: s.Repo}
+		if old := has[s.Repo]; old == hash([]byte(r.Text)) || old != "" && s.About == "" { // GitHub may not have said what it is about this time
+			continue
+		}
+		records = append(records, r)
+	}
+	for batch := range slices.Chunk(records, maxBatch) {
+		if err := upsert(ctx, starsSpace, batch); err != nil {
+			return err
+		}
+		if err := a.Store.SaveIndexed(batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fitting returns those of stars that are close to a wish, the closest first.
+func fitting(ctx context.Context, wish string, stars []Star) (fit []Star, err error) {
+	hits, err := search(ctx, starsSpace, wish, 100, "")
+	for _, h := range hits {
+		if i := slices.IndexFunc(stars, func(x Star) bool { return x.Repo == h.Fields.Repo }); i >= 0 && h.Score >= related {
+			fit = append(fit, stars[i])
+		}
+	}
+	return fit, err
 }

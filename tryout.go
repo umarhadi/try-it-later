@@ -81,8 +81,13 @@ func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 		}
 	}()
 	a.saveBackups(ctx)
+	a.rehearse(ctx)
 	if err := a.Refresh(ctx); err != nil {
 		log.Printf("reading the Stars: %v", err) // yesterday's list will do
+	}
+	wish, err := a.Store.Wish()
+	if err != nil {
+		return err
 	}
 	for range maxTryouts {
 		stars, err := a.Store.Pickable()
@@ -92,11 +97,26 @@ func (a *App) Night(ctx context.Context, byHand bool, ready func()) error {
 		if len(stars) == 0 {
 			return errors.New("there is no Eligible Star left to try")
 		}
-		t, err := a.tryout(ctx, stars[mathrand.IntN(len(stars))], night)
+		star := stars[mathrand.IntN(len(stars))]
+		if wish != "" {
+			fit, err := fitting(ctx, wish, stars)
+			if err != nil {
+				log.Printf("looking for %q: %v", wish, err)
+			}
+			if len(fit) > 0 {
+				star, star.Wish = fit[0], wish
+			}
+		}
+		t, err := a.tryout(ctx, star, night)
 		if err != nil {
 			return err
 		}
 		log.Printf("%s: %s. %s", t.Repo, t.Outcome, t.Line)
+		if t.Outcome == works && t.Wish != "" {
+			if err := a.Store.WishGranted(wish); err != nil {
+				log.Printf("forgetting a wish: %v", err)
+			}
+		}
 		if t.Outcome == works || t.Outcome == brokeUs || t.Outcome == stopped {
 			break
 		}
@@ -161,7 +181,7 @@ func (a *App) Refresh(ctx context.Context) error {
 	if err := a.Store.SaveStars(stars); err != nil {
 		return err
 	}
-	if err := indexStars(ctx, stars); err != nil {
+	if err := a.indexStars(ctx, stars); err != nil {
 		log.Printf("indexing the Stars: %v", err) // plain search still works
 	}
 	return nil
@@ -190,6 +210,8 @@ func (a *App) tidy(ctx context.Context, night bool) {
 		if crashed || t.Backup.Bench != "" {
 			if t.Bench != "" && t.Bench == t.Backup.Bench { // the app had already moved in
 				t.Backup.Bench, t.Backup.Say = "", ""
+			} else if t.Bench != "" { // it was only a rehearsal
+				t.Backup = Backup{Saved: t.Backup.Saved, Bench: t.Backup.Bench}
 			}
 			a.destroyRestored(ctx, &t)
 			if err := a.Store.SaveRestore(t); err != nil {
@@ -239,7 +261,7 @@ type stepper func(say, cmd string) (done func(out string, exit int))
 // tryout tries one Star on a Bench of its own. An error means it could not even be written down.
 func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, err error) {
 	_, short, _ := strings.Cut(star.Repo, "/")
-	t = Tryout{Night: night, Repo: star.Repo, Starred: star.Starred, From: star.From, Started: time.Now(), Name: short}
+	t = Tryout{Night: night, Repo: star.Repo, Starred: star.Starred, From: star.From, Wish: star.Wish, Started: time.Now(), Name: short}
 	if err := a.Store.StartTryout(&t); err != nil {
 		return t, err
 	}
@@ -302,7 +324,7 @@ func (a *App) tryout(parent context.Context, star Star, night int64) (t Tryout, 
 }
 
 func (a *App) attempt(ctx context.Context, t *Tryout, step stepper) (outcome, line string, err error) {
-	go search(ctx, lessonsSpace, t.Repo, 1) // wakes Pinecone, whose first answer after a rest takes 15 seconds
+	go search(ctx, lessonsSpace, t.Repo, 1, "") // wakes Pinecone, whose first answer after a rest takes 15 seconds
 	done := step("Getting a clean computer", "")
 	t.Bench = benchName(t.Repo) // written down before it exists, so a crash can't leave it behind
 	if err := a.Store.SaveRun(*t); err != nil {
@@ -431,7 +453,11 @@ func task(t Tryout) string {
 	if t.From != "" {
 		return fmt.Sprintf("Try this one: %s\nThe person you do this for never starred it. They found it today among the stars of %s, who starred it %s. Begin the review with that.", t.Repo, t.From, ago(t.Starred, t.Started))
 	}
-	return fmt.Sprintf("Try this one: %s\nIt was starred on %s, %s.", t.Repo, t.Starred.In(home).Format("2 January 2006"), ago(t.Starred, t.Started))
+	about := fmt.Sprintf("Try this one: %s\nIt was starred on %s, %s.", t.Repo, t.Starred.In(home).Format("2 January 2006"), ago(t.Starred, t.Started))
+	if t.Wish != "" {
+		about += fmt.Sprintf("\nIt was picked because they asked for this: %q. Say in the review whether it is that.", t.Wish)
+	}
+	return about
 }
 
 func (a *App) saveFile(dir, name string, data []byte) error {

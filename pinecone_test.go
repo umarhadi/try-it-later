@@ -9,6 +9,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -48,12 +49,20 @@ func newPinecone(t *testing.T) *pinecone {
 			Query struct {
 				Inputs struct{ Text string }
 				TopK   int `json:"top_k"`
+				Filter struct {
+					Repo struct {
+						Not string `json:"$ne"`
+					}
+				}
 			}
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		words := strings.Fields(strings.ToLower(in.Query.Inputs.Text))
 		hits := []map[string]any{}
 		for id, x := range p.records[r.PathValue("space")] {
+			if x["repo"] == in.Query.Filter.Repo.Not {
+				continue
+			}
 			has := 0
 			for _, word := range words {
 				if strings.Contains(strings.ToLower(x["text"].(string)), word) {
@@ -200,6 +209,10 @@ func TestFindByMeaning(t *testing.T) {
 	if n := p.count("stars"); n != 102 || len(p.batches) != 2 || p.batches[0] > 96 {
 		t.Fatalf("%d Stars in batches of %v", n, p.batches)
 	}
+	stars[5].About, stars[6].Description = "a small game", "It has changed"
+	if err := a.Refresh(t.Context()); err != nil || len(p.batches) != 3 || p.batches[2] != 1 || !strings.Contains(p.records["stars"][stars[5].Repo]["text"].(string), "a small game") {
+		t.Fatalf("%v, it should send only the one we know more about: %v", err, p.batches)
+	}
 	a.Store.SaveStars(append(stars[:1:1], stars[2:]...)) // a/gone was made private, and Pinecone still has it
 	p.set(func() {
 		for id := range p.records["stars"] {
@@ -229,5 +242,63 @@ func TestFindByMeaning(t *testing.T) {
 	}
 	if err := a.Refresh(t.Context()); err != nil {
 		t.Fatalf("with Pinecone down, the Stars can't be read: %v", err)
+	}
+}
+
+func TestAWish(t *testing.T) {
+	p := newPinecone(t)
+	stars := []Star{{Repo: "a/purse", Description: "tracks expenses"}, {Repo: "a/door", Description: "a small game"}, {Repo: "a/pong", Description: "a small old game"}, {Repo: "a/game-starter", Description: "a small game"}}
+	for i := range stars {
+		stars[i].RunsWith, stars[i].Starred = "index.html", time.Now()
+	}
+	told, claim := "", Answer{Claim: failed, Line: "."}
+	a := newApp(t, newFly(t), func(_ context.Context, task string, _ Hands) (Answer, error) { told += task + "\n"; return claim, nil }, stars...)
+	if err := a.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser(t, a)
+	wish := url.Values{"wish": {"  small\n game "}, "back": {"/today"}}
+	if w := b.send("POST", "/wish", wish); w.Code != 403 {
+		t.Fatalf("a Visitor's wish answered %d", w.Code)
+	}
+	b.signIn()
+	if w := b.send("POST", "/wish", wish); w.Code != 303 || w.Header().Get("Location") != "/today" {
+		t.Fatalf("answered %d, to %s", w.Code, w.Header().Get("Location"))
+	}
+	if page := b.get("/wish"); !strings.Contains(page, "a/door") || !strings.Contains(page, "a/pong") || strings.Contains(page, "a/purse") || strings.Contains(page, "a/game-starter") {
+		t.Fatalf("it would try %s", page)
+	}
+
+	if err := a.Night(t.Context(), false, func() {}); err != nil && !strings.Contains(err.Error(), "no Eligible Star left") {
+		t.Fatal(err)
+	}
+	all, _ := a.Store.Tryouts()
+	if len(all) != 3 || all[2].Wish != "small game" || all[1].Wish != "small game" || all[0].Repo != "a/purse" || all[0].Wish != "" || strings.Count(told, `"small game"`) != 2 {
+		t.Fatalf("tried %+v, told %s", all, told)
+	}
+	if left, _ := a.Store.Wish(); left != "small game" {
+		t.Fatalf("nothing worked, but the wish became %q", left)
+	}
+	if page := b.get("/wish"); !strings.Contains(page, "picks at random") {
+		t.Fatalf("nothing fits any more, but it says %s", page)
+	}
+
+	claim = claimsWorks
+	a.Store.db.Exec("DELETE FROM tryouts")
+	if err := a.Night(t.Context(), false, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := a.Store.Wish(); left != "" {
+		t.Fatalf("it was granted, but is still %q", left)
+	}
+	b.cookie = ""
+	if page := b.get("/repos"); strings.Contains(page, `action="/wish"`) {
+		t.Fatal("a Visitor can make a wish")
+	}
+
+	a.Store.SaveWish("small game")
+	p.set(func() { p.down = true })
+	if err := a.Night(t.Context(), false, func() {}); err != nil {
+		t.Fatalf("with Pinecone down: %v", err)
 	}
 }

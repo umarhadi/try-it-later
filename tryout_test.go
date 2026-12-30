@@ -400,8 +400,16 @@ func github(t *testing.T, looked *[]string, breaks bool) *GitHub {
 		case r.URL.Path == "/graphql" && breaks:
 			fmt.Fprint(w, `{"data":null,"errors":[{"message":"it took too long"}]}`)
 		case r.URL.Path == "/graphql":
-			var asked struct{ Variables struct{ IDs []string } }
+			var asked struct {
+				Query     string
+				Variables struct{ IDs []string }
+			}
 			json.NewDecoder(r.Body).Decode(&asked)
+			if strings.Contains(asked.Query, "README.md") {
+				nodes := strings.Repeat(`,{"topics":{"nodes":[{"topic":{"name":"music"}}]},"readme":{"text":"<h1>Hi</h1>\n# A [player](https://x.test) ![logo](a.png) for\nsongs"}}`, len(asked.Variables.IDs))
+				fmt.Fprintf(w, `{"data":{"nodes":[%s]}}`, nodes[1:])
+				return
+			}
 			var nodes []string
 			for _, id := range asked.Variables.IDs {
 				*looked = append(*looked, id)
@@ -430,6 +438,9 @@ func TestStarsFromGitHub(t *testing.T) {
 	}
 	why := map[string]string{}
 	for _, x := range got {
+		if x.About != "music Hi A player for songs" {
+			t.Fatalf("%s is about %q", x.Repo, x.About)
+		}
 		why[x.Repo] = x.RunsWith
 	}
 	if want := map[string]string{"a/web": "Dockerfile npm:dev", "a/old": "", "a/lib": "", "a/gone": "", "a/broken": "", "a/tool": "main.rs Cargo.toml", "a/awesome-go": ""}; !maps.Equal(why, want) {

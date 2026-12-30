@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -92,9 +93,10 @@ func (s *Site) handler() http.Handler {
 	mux.HandleFunc("GET /today", s.owner(s.today))
 	mux.HandleFunc("GET /steps", s.owner(s.steps))
 	mux.HandleFunc("GET /similar", s.similar)
+	mux.HandleFunc("GET /wish", s.owner(s.fits))
 	for path, h := range map[string]http.HandlerFunc{
 		"/signout": func(w http.ResponseWriter, r *http.Request) { signOut(w); back(w, r) },
-		"/try":     s.try, "/night": s.night, "/stop": s.stop, "/refresh": s.refresh,
+		"/try":     s.try, "/night": s.night, "/stop": s.stop, "/refresh": s.refresh, "/wish": s.wish, "/hear": s.hear,
 		"/decide": s.decide, "/delete": s.delete, "/archive": s.archive, "/restore": s.restore, "/publish": s.publish, "/show": s.onShow,
 	} {
 		mux.HandleFunc("POST "+path, s.owner(h))
@@ -108,7 +110,11 @@ func (s *Site) handler() http.Handler {
 		if !strings.HasPrefix(r.URL.Path, "/static/") {
 			h.Set("Cache-Control", "no-store")
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		most := int64(1 << 16)
+		if r.URL.Path == "/hear" {
+			most = 2 << 20 // a recording
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, most)
 		guard.Handler(mux).ServeHTTP(w, r)
 	})
 }
@@ -154,9 +160,10 @@ type View struct {
 	Learned  []string // the repos whose Lessons the agent was shown
 	Hints    []Hint
 	Similar  []Star
-	Canopen  bool // the app is there, and this person may open it
-	Archived bool // it lives on in Box only
-	Restored bool // it was restored from there
+	Wish     string // what the next Nights look for
+	Canopen  bool   // the app is there, and this person may open it
+	Archived bool   // it lives on in Box only
+	Restored bool   // it was restored from there
 	Others   []Tryout
 	Earlier  []Tryout
 	Frame    string
@@ -247,6 +254,12 @@ func (s *Site) show(w http.ResponseWriter, r *http.Request, name string, v *View
 		return
 	}
 	v.Live = live
+	if v.Owner {
+		if v.Wish, err = s.Store.Wish(); err != nil {
+			s.oops(w, err)
+			return
+		}
+	}
 	var b bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&b, name, v); err != nil {
 		s.oops(w, err)
@@ -265,7 +278,11 @@ func (s *Site) nowRunning() (*Live, error) {
 	if t, restoring, err := s.Store.Restoring(); err != nil {
 		return nil, err
 	} else if restoring {
-		return &Live{Repo: t.Repo, For: time.Since(t.Backup.Started), Say: t.Backup.Say, Restore: t.ID}, nil
+		l := &Live{Repo: t.Repo, For: time.Since(t.Backup.Started), Say: t.Backup.Say, Restore: t.ID}
+		if t.Bench != "" { // the app itself is still there
+			l.Say = "Testing its backup. " + l.Say
+		}
+		return l, nil
 	}
 	t, running, err := s.Store.Running()
 	if err != nil || !running {
@@ -295,6 +312,9 @@ func forVisitor(t *Tryout) {
 		t.URL, t.Bench = "", ""
 	}
 	t.Lessons, t.Examples, t.Backup.Bench = nil, nil, ""
+	if t.Backup.Fault != "" {
+		t.Backup.Tested, t.Backup.Fault = 0, ""
+	}
 	if t.Backup.Failed() {
 		t.Backup.Say = "It didn't work."
 	}
@@ -528,7 +548,7 @@ func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
 		return // the plain results are on the page already
 	}
 	v.Find = clip(r.FormValue("find"), 80)
-	hits, err := search(r.Context(), starsSpace, v.Find, 10)
+	hits, err := search(r.Context(), starsSpace, v.Find, 10, "")
 	if err != nil {
 		log.Printf("searching by meaning: %v", err)
 	}
@@ -543,6 +563,58 @@ func (s *Site) similar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.show(w, r, "similar", v)
+}
+
+// wish keeps what the Owner wants the next Nights to look for. An empty one means anything.
+func (s *Site) wish(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.SaveWish(clip(strings.Join(strings.Fields(r.PostFormValue("wish")), " "), 200)); err != nil {
+		s.oops(w, err)
+		return
+	}
+	back(w, r)
+}
+
+// fits says what the next Night would try first.
+func (s *Site) fits(w http.ResponseWriter, r *http.Request) {
+	v := &View{}
+	wish, err := s.Store.Wish()
+	if err != nil {
+		s.oops(w, err)
+		return
+	}
+	stars, err := s.Store.Pickable()
+	if err != nil {
+		s.oops(w, err)
+		return
+	}
+	if v.Similar, err = fitting(r.Context(), wish, stars); err != nil {
+		log.Printf("looking for %q: %v", wish, err)
+		v.Say = "Pinecone doesn't answer right now. The next run asks it again."
+	}
+	v.Similar = v.Similar[:min(3, len(v.Similar))]
+	s.show(w, r, "fits", v)
+}
+
+// hear answers with the words in a recording.
+func (s *Site) hear(w http.ResponseWriter, r *http.Request) {
+	sound, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "That recording didn't arrive, or is too long.", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	said, err := hear(ctx, r.Header.Get("Content-Type"), sound)
+	switch {
+	case err != nil:
+		log.Printf("listening: %v", err)
+		http.Error(w, "Deepgram didn't answer. You can type it instead.", http.StatusBadGateway)
+	case said == "":
+		http.Error(w, "I didn't hear any words. Try again, or type it.", http.StatusUnprocessableEntity)
+	default:
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, said)
+	}
 }
 
 // today shows one Tryout: the newest that can be opened and hasn't been decided, or else the newest that works.
@@ -750,15 +822,10 @@ func (s *Site) decide(w http.ResponseWriter, r *http.Request) {
 	}, func(t Tryout) error {
 		err := s.Store.Decide(t.ID, what, time.Now())
 		if err == nil && what == keep {
-			go s.sendBackups() // the Owner doesn't wait for Box
+			go s.SendBackups(s.life) // the Owner doesn't wait for Box
 		}
 		return err
 	})
-}
-
-func (s *Site) sendBackups() {
-	defer stayAwake(s.life)()
-	s.saveBackups(s.life)
 }
 
 // archive keeps the page waiting until everything is in Box and the Bench is gone, which can take a minute. It goes on if the Owner leaves.
@@ -778,7 +845,7 @@ func (s *Site) archive(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errNotHere):
 		http.Error(w, "That can't be done with this one.", http.StatusConflict)
 	case errors.Is(err, errNoBackup):
-		go s.sendBackups()
+		go s.SendBackups(s.life)
 		http.Error(w, "Its backup in Box isn't complete, so nothing was deleted. The backup is being saved again.", http.StatusConflict)
 	case errors.Is(err, errDataStays):
 		http.Error(w, "Nothing was deleted, because "+err.Error()+". Tick the box if you don't need it.", http.StatusConflict)

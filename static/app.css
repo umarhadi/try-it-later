@@ -56,6 +56,8 @@ body:has(a.htmx-request, form.htmx-request)::before { content: ''; position: fix
 .tools { display: flex; flex-wrap: wrap; gap: 10px; }
 .reread:not(.htmx-request) .pulse { display: none; }
 .tools .input { width: min(320px, 100%); }
+.wish { display: grid; gap: 8px; }
+.wish label { font-weight: 500; }
 .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
 .kinds a { padding: 5px 10px; border-radius: var(--r-sm); color: var(--text-2); }
 .kinds a:hover { background: var(--surface-3); }

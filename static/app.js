@@ -1,7 +1,9 @@
-// Listen, copying a command, asking before something is deleted, and what a page needs when htmx loads it. Everything else is htmx.
+// Listen, saying a wish, copying a command, asking before something is deleted, and what a page needs when htmx loads it. Everything else is htmx.
 document.addEventListener('click', (e) => {
   const button = e.target.closest('[data-listen]');
   if (button) listen(button.dataset.voice, button.dataset.listen);
+  const speak = e.target.closest('[data-speak]');
+  if (speak) record(speak);
   const copy = e.target.closest('[data-copy]');
   if (copy) navigator.clipboard.writeText(copy.dataset.copy).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = "Couldn't copy"; });
 });
@@ -35,6 +37,46 @@ function sure({ confirm, about, yes }) {
   return new Promise((ok) => box.addEventListener('close', () => { box.remove(); ok(box.returnValue === 'yes'); }));
 }
 
+// Records a wish until the button is pressed again, or for 15 seconds. Deepgram writes it down, and then it is saved like one that was typed.
+let recorder = null;
+async function record(button) {
+  if (recorder) { recorder.stop(); return; }
+  const { form } = button, note = form.querySelector('[role=status]'), label = button.textContent;
+  button.disabled = true;
+  hush();
+  try {
+    if (!window.MediaRecorder) throw new Error("This browser can't record. You can type it instead.");
+    const microphone = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => { throw new Error("The microphone isn't available. You can type it instead."); });
+    const parts = [];
+    recorder = new MediaRecorder(microphone, { audioBitsPerSecond: 32000 });
+    recorder.addEventListener('dataavailable', (e) => parts.push(e.data));
+    const over = new Promise((ok) => recorder.addEventListener('stop', ok));
+    recorder.start();
+    const limit = setTimeout(() => recorder?.stop(), 15_000);
+    note.textContent = 'Listening. Press Done when you have said it.';
+    button.textContent = 'Done';
+    button.disabled = false;
+    await over;
+    clearTimeout(limit);
+    microphone.getTracks().forEach((track) => track.stop());
+    if (!form.isConnected) return; // another page is open by now
+    button.disabled = true;
+    note.textContent = 'Writing it down.';
+    const answer = await fetch('/hear', { method: 'POST', headers: { 'Content-Type': recorder.mimeType || 'audio/webm' }, body: new Blob(parts) })
+      .catch(() => { throw new Error("The dashboard didn't answer. You can type it instead."); });
+    const said = await answer.text();
+    if (!answer.ok) throw new Error(said);
+    form.elements.wish.value = said;
+    form.requestSubmit();
+  } catch (problem) {
+    note.textContent = problem.message;
+  } finally {
+    recorder = null;
+    button.textContent = label;
+    button.disabled = false;
+  }
+}
+
 const waiting = (form) => form.dataset?.wait && form.querySelector('button');
 document.addEventListener('htmx:beforeRequest', (e) => { // the answer takes a while
   const button = waiting(e.target);
@@ -59,7 +101,7 @@ function complain(e) {
 document.addEventListener('htmx:responseError', complain);
 document.addEventListener('htmx:sendError', complain);
 document.addEventListener('ended', () => htmx.ajax('GET', location.pathname + location.search, { target: 'body', swap: 'innerHTML' })); // what was running is over
-document.addEventListener('htmx:beforeSwap', (e) => { if (e.target === document.body) hush(); }); // nothing goes on talking on another page
+document.addEventListener('htmx:beforeSwap', (e) => { if (e.target === document.body) { hush(); recorder?.stop(); } }); // nothing goes on talking or listening on another page
 document.addEventListener('htmx:afterSettle', (e) => { // on a phone the panel is above the tiles
   if (e.target.id === 'panel' && innerWidth <= 860) e.target.scrollIntoView({ behavior: 'smooth' });
 });

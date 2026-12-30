@@ -40,7 +40,7 @@ async function play(t, n, data) {
   const count = el('b', { textContent: '0' });
   const next = button('Watch the agent try it');
   scene('waited',
-    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : t.byHand ? `, picked in a run that ${data.owner} started` : ', in a nightly run'}. ${kinds[t.kind]}.` }),
+    el('p', { className: 'quiet', textContent: `${t.date}${t.asked ? `, asked for by ${data.owner}` : t.byHand ? `, picked in a run that ${data.owner} started` : ', in a nightly run'}${t.wish ? `, after ${data.owner} asked for “${t.wish}”` : ''}. ${kinds[t.kind]}.` }),
     el('h1', { textContent: t.repo.split('/')[1] }),
     el('p', { className: 'huge' }, 'Starred ', t.starred, '. Tried ', count, ' ', t.waited === 1 ? 'day' : 'days', ' later.'),
     next);
@@ -115,7 +115,7 @@ async function play(t, n, data) {
     el('div', { className: 'words' },
       el('p', { className: 'quiet', textContent: `Starred ${many(t.waited, 'day')} before it was tried. It took the agent ${t.took}.` }),
       el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }),
-      learned(), answer));
+      learned(), t.rebuilt && el('p', { className: 'quiet', textContent: `Its backup in Box works. It was restored on another computer in ${t.rebuilt}, without the agent.` }), answer));
   const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: discarded, value: 'discard', key: 'd' }]);
   hush();
 

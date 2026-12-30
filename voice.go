@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -40,6 +41,37 @@ func (a *App) saveVoices(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// hear writes down what somebody said, in whatever language that was.
+func hear(ctx context.Context, kind string, sound []byte) (string, error) {
+	gateway, err := findGateway(ctx, "deepgram")
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", gateway+"/v1/listen?model=nova-3&smart_format=true&detect_language=true", bytes.NewReader(sound))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", kind)
+	data, err := send(req)
+	if err != nil {
+		return "", err
+	}
+	var heard struct {
+		Results struct {
+			Channels []struct{ Alternatives []struct{ Transcript string } }
+		}
+	}
+	if err := json.Unmarshal(data, &heard); err != nil {
+		return "", fmt.Errorf("reading Deepgram's answer %q: %w", clip(string(data), 100), err)
+	}
+	for _, c := range heard.Results.Channels {
+		for _, x := range c.Alternatives {
+			return strings.TrimRight(strings.TrimSpace(x.Transcript), "."), nil
+		}
+	}
+	return "", nil
 }
 
 func speak(ctx context.Context, text string) ([]byte, error) {
