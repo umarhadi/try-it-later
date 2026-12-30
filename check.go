@@ -225,9 +225,12 @@ func (a *App) visit(ctx context.Context, address string) (string, error) {
 	return "", nil
 }
 
+// node is the Bench's own Node. The agent may have made an old one the default for its Star, and our scripts don't run on that.
+const node = `"$(PATH=/usr/local/share/mise/installs/node/latest/bin:$PATH command -v node)"`
+
 // look goes through localhost, because Chrome insists on HTTPS for every .app name. answers has covered the public address.
 func (a *App) look(ctx context.Context, bench string, port int) (p Page, why string, err error) {
-	command := fmt.Sprintf("echo %s | base64 -d > /tmp/look.mjs && node /tmp/look.mjs http://localhost:%d/ 2>/dev/null", base64.StdEncoding.EncodeToString(look), port)
+	command := fmt.Sprintf("echo %s | base64 -d > /tmp/look.mjs && %s /tmp/look.mjs http://localhost:%d/ 2>/dev/null", base64.StdEncoding.EncodeToString(look), node, port)
 	out, exit, err := a.Sprites.Exec(ctx, bench, command, time.Minute, 24<<20)
 	if err != nil {
 		return p, "", err

@@ -145,5 +145,5 @@ func codePage(t Tryout) string {
 # Made by Try It Later. Shows an example of ` + t.Repo + ` that can be edited and run.
 cd ` + demoDir + ` || exit 1
 ` + unpack(playground, "/home/sprite/.playground.mjs") + unpack(about, "/home/sprite/.playground.json") +
-		"exec node /home/sprite/.playground.mjs /home/sprite/.playground.json\n"
+		"exec " + node + " /home/sprite/.playground.mjs /home/sprite/.playground.json\n"
 }

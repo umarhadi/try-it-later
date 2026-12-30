@@ -102,9 +102,15 @@ func (a *App) recall(ctx context.Context, t Tryout, out string) (note string, er
 	if out == "" {
 		return "", nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second) // the Tryout's own time is running
-	defer cancel()
-	hits, err := search(ctx, lessonsSpace, out, 2, t.Repo)
+	var hits []hit
+	for range 2 { // now and then a call hangs, and the Tryout's own time is running
+		once, cancel := context.WithTimeout(ctx, 5*time.Second)
+		hits, err = search(once, lessonsSpace, out, 2, t.Repo)
+		cancel()
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return "", err
 	}
