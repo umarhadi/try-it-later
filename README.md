@@ -1,5 +1,7 @@
 # Try It Later
 
+[![The replay: the agent tries Pong Wars, 1,064 days after I starred it, and then the game runs on the page](replay.gif)](https://try-it-later-b7syy.sprites.app)
+
 I have starred more than 860 GitHub repos and tried almost none of them. This agent tries them for me.
 
 Every night it picks old stars, gets them running on a clean [Fly.io Sprite](https://fly.io/sprites), works around whatever breaks the build, and stops when one works. In the morning there is something live to keep or discard. Nothing was installed on my laptop.
@@ -9,6 +11,8 @@ Somebody already built these things. They only needed someone to try them.
 **[Watch the replay](https://try-it-later-b7syy.sprites.app)**, no sign-in needed. The Sprite may be asleep, so the first page can take a few seconds.
 
 **Built for [Hack-mas 2026](https://fly.io/hackmas/)**, on Fly.io Sprites with the GitHub, Box, Pinecone and Deepgram connectors. It is young, and it shows. The first run stopped at an app whose only page asked for a GitHub registration, and called that a success. The second ended after a minute, because my Claude plan had reached its limit. So the agent now knows that such a page doesn't count, and it runs on Claude Haiku, the smallest model.
+
+Since then the timer has done its job. On 30 December, 31 December and 1 January it started at 01:00, and by 01:08 something worked: an [OpenCode plugin](https://github.com/NoeFabris/opencode-antigravity-auth), a docs site and the [site of an Instagram feed API](https://github.com/scribo-dev/instagram-feed-api). In the last one, the agent was shown what had fixed four earlier repos. The replay plays that run.
 
 ## How it works
 

@@ -79,7 +79,7 @@ async function play(t, n, data) {
   }
   if (!skipped) await wait(700);
 
-  const learned = () => t.learned && el('p', { className: 'quiet', textContent: `The agent was shown what had fixed a similar problem in ${t.learned.join(' and ')}.` });
+  const learned = () => t.learned && el('p', { className: 'quiet', textContent: `The agent was shown what had fixed a similar problem in ${new Intl.ListFormat('en-GB').format(t.learned)}.` });
   if (t.outcome !== 'works') {
     const on = button('Next');
     scene('result', el('p', { className: `badge ${t.outcome === 'failed' ? 'red' : 'amber'}`, textContent: t.outcome === 'failed' ? "Didn't run" : 'Needs an account or key' }),
@@ -114,8 +114,8 @@ async function play(t, n, data) {
   scene('result app', screen,
     el('div', { className: 'words' },
       el('p', { className: 'quiet', textContent: `Starred ${many(t.waited, 'day')} before it was tried. It took the agent ${t.took}.` }),
-      el('h1', { textContent: t.name }), el('p', { className: 'review', textContent: t.review }),
-      learned(), t.rebuilt && el('p', { className: 'quiet', textContent: `Its backup in Box works. It was restored on another computer in ${t.rebuilt}, without the agent.` }), answer));
+      el('h1', { textContent: t.name }), answer, el('p', { className: 'review', textContent: t.review }), // the buttons first, since a long review pushes them off the screen
+      learned(), t.rebuilt && el('p', { className: 'quiet', textContent: `Its backup in Box works. It was restored on another computer in ${t.rebuilt}, without the agent.` })));
   const mine = await choose([{ node: kept, value: 'keep', key: 'k' }, { node: discarded, value: 'discard', key: 'd' }]);
   hush();
 

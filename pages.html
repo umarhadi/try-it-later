@@ -146,7 +146,7 @@
 </div></section>{{end}}</div>{{end}}
 
 {{/* What the agent did. For the Owner only: the commands come from a model that read a stranger's repo. */}}
-{{define "session"}}{{if .Learned}}<p class="faint">The agent was shown what had fixed a similar problem in {{range $i, $repo := .Learned}}{{if $i}} and {{end}}{{$repo}}{{end}}.</p>{{end}}
+{{define "session"}}{{if .Learned}}<p class="faint">The agent was shown what had fixed a similar problem in {{join .Learned}}.</p>{{end}}
 {{if .Hints}}<details class="session"><summary>What it was shown</summary><ul>{{range .Hints}}<li>{{.Problem}} <b>{{.Fix}}</b></li>{{end}}</ul></details>{{end}}
 {{if .Steps}}<details class="session"><summary>What the agent did, step by step</summary>{{template "steps" .}}</details>{{end}}{{end}}
 

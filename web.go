@@ -44,6 +44,7 @@ func newSite(life context.Context, a *App) (*Site, error) {
 		"some": some,
 		"took": took,
 		"many": many,
+		"join": together,
 		"day":  func(t time.Time) string { return t.In(home).Format("Monday 2 January") },
 		"date": func(t time.Time) string { return t.In(home).Format("2 January 2006") },
 		"kind": func(kind string) string {

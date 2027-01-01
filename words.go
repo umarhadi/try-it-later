@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -49,4 +50,13 @@ func took(d time.Duration) string {
 		return some(int(d.Round(time.Second).Seconds()), "second")
 	}
 	return some(int(d.Round(time.Minute).Minutes()), "minute")
+}
+
+// together joins names as a sentence does: "a, b and c".
+func together(names []string) string {
+	last := len(names) - 1
+	if last < 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:last], ", ") + " and " + names[last]
 }
