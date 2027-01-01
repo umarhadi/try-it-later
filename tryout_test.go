@@ -32,6 +32,7 @@ type fly struct {
 	status  int                        // what the app's address answers
 	slept   bool
 	broken  string // a path ending that answers 500
+	failing string // a path ending that answers 200, and then says that it failed
 	files   map[string][]byte
 	build   string // what npm run build prints when it fails. It exits with 0, because the agent pipes it through tail
 	setup   int    // how setup.sh ends when a backup is built
@@ -78,9 +79,18 @@ func newFly(t *testing.T) *fly {
 	ok := func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") }
 	mux.HandleFunc("GET /v1/sprites/{name}", bench(ok))
 	mux.HandleFunc("PUT /v1/sprites/{name}/services/http", bench(ok))
-	mux.HandleFunc("POST /v1/sprites/{name}/services/http/restart", bench(ok))
-	mux.HandleFunc("POST /v1/sprites/{name}/services/http/stop", bench(func(w http.ResponseWriter, r *http.Request) { f.down = true; ok(w, r) }))
-	mux.HandleFunc("POST /v1/sprites/{name}/services/http/start", bench(func(w http.ResponseWriter, r *http.Request) { f.down = false; ok(w, r) }))
+	service := func(h http.HandlerFunc) http.HandlerFunc {
+		return bench(func(w http.ResponseWriter, r *http.Request) {
+			if f.benches[r.PathValue("name")] {
+				fmt.Fprintln(w, `{"error":{"code":"sprite_not_running"},"type":"error"}`)
+				return
+			}
+			h(w, r)
+		})
+	}
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/restart", service(ok))
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/stop", service(func(w http.ResponseWriter, r *http.Request) { f.down = true; ok(w, r) }))
+	mux.HandleFunc("POST /v1/sprites/{name}/services/http/start", service(func(w http.ResponseWriter, r *http.Request) { f.down = false; ok(w, r) }))
 	mux.HandleFunc("GET /v1/sprites/{name}/services", bench(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"services":[{"name":"db","public_url":"https://db.test"},{"name":"http","public_url":%q}]}`, f.URL)
 	}))
@@ -96,6 +106,7 @@ func newFly(t *testing.T) *fly {
 	mux.HandleFunc("POST /v1/sprites/{name}/exec", bench(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Argv []string }
 		json.NewDecoder(r.Body).Decode(&in)
+		f.benches[r.PathValue("name")] = false // a command wakes it
 		command, out, exit := in.Argv[2], "done\n", 0
 		f.ran = append(f.ran, command)
 		switch {
@@ -123,6 +134,10 @@ func newFly(t *testing.T) *fly {
 		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 		if f.broken != "" && strings.HasSuffix(r.URL.Path, f.broken) {
 			http.Error(w, "outage", 500)
+			return
+		}
+		if f.failing != "" && strings.HasSuffix(r.URL.Path, f.failing) {
+			fmt.Fprint(w, "{\"status\":\"stopping\",\"type\":\"sprite_status\"}\n{\"error\":{\"code\":\"internal_error\"},\"type\":\"error\"}\n")
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -241,19 +256,20 @@ func TestOtherOutcomes(t *testing.T) {
 		return claimsWorks, nil
 	}
 	for name, c := range map[string]struct {
-		model  Model
-		broken string
-		want   string
+		model           Model
+		broken, failing string
+		want            string
 	}{
 		"needs a key":         {model: says(Answer{Claim: needsSecret, Line: "It needs a Spotify key."}), want: needsSecret},
 		"too many commands":   {model: busy, want: failed},
 		"the model is down":   {model: func(context.Context, string, Hands) (Answer, error) { return Answer{}, errors.New("usage limit") }, want: brokeUs},
 		"a claim we can't be": {model: says(Answer{Claim: "maybe"}), want: brokeUs},
 		"Fly.io is down":      {model: says(claimsWorks), broken: "/services/http", want: brokeUs},
+		"it can't be stopped": {model: says(claimsWorks), failing: "/stop", want: brokeUs}, // so nobody saw the app after a sleep
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFly(t)
-			f.broken = c.broken
+			f.broken, f.failing = c.broken, c.failing
 			a := newApp(t, f, c.model, star("a/b"))
 			if got := try(t, a, "a/b"); got.Outcome != c.want || got.Line == "" {
 				t.Fatalf("got %s: %q", got.Outcome, got.Line)

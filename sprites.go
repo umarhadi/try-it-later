@@ -58,7 +58,7 @@ func (s *Sprites) send(ctx context.Context, method, path string, body any) (*htt
 	return nil, fmt.Errorf("%s %s answered %d: %s", method, path, res.StatusCode, msg)
 }
 
-// call sends a request and decodes the answer into out, unless out is nil.
+// call sends a request and decodes the answer into out. If out is nil, it only waits for the end, and fails if the answer says that something went wrong.
 func (s *Sprites) call(ctx context.Context, method, path string, body, out any) error {
 	res, err := s.send(ctx, method, path, body)
 	if err != nil {
@@ -66,8 +66,18 @@ func (s *Sprites) call(ctx context.Context, method, path string, body, out any) 
 	}
 	defer res.Body.Close()
 	if out == nil {
-		_, err = io.Copy(io.Discard, res.Body)
-		return err
+		lines := bufio.NewScanner(res.Body) // a slow action answers 200 at once, and how it went comes later, one event on each line
+		lines.Buffer(nil, 16<<20)
+		for lines.Scan() {
+			var ev struct {
+				Type  string
+				Error json.RawMessage
+			}
+			if json.Unmarshal(lines.Bytes(), &ev) == nil && ev.Type == "error" {
+				return fmt.Errorf("%s %s failed: %s", method, path, ev.Error)
+			}
+		}
+		return lines.Err()
 	}
 	return json.NewDecoder(res.Body).Decode(out)
 }
@@ -87,11 +97,19 @@ func (s *Sprites) Stop(ctx context.Context, name string) error {
 
 // StopService asks the app to end, and leaves the Sprite awake. It stays down until StartService.
 func (s *Sprites) StopService(ctx context.Context, name string) error {
-	return s.call(ctx, "POST", "/sprites/"+name+"/services/http/stop", struct{}{}, nil)
+	return s.service(ctx, name, "stop")
 }
 
 func (s *Sprites) StartService(ctx context.Context, name string) error {
-	return s.call(ctx, "POST", "/sprites/"+name+"/services/http/start", struct{}{}, nil)
+	return s.service(ctx, name, "start")
+}
+
+// service wakes the Sprite first, because Fly.io refuses this for one that is asleep.
+func (s *Sprites) service(ctx context.Context, name, action string) error {
+	if _, _, err := s.Exec(ctx, name, "true", time.Minute, 0); err != nil {
+		return err
+	}
+	return s.call(ctx, "POST", "/sprites/"+name+"/services/http/"+action, struct{}{}, nil)
 }
 
 // Write puts a file on the Sprite, of 16 MiB at most. It belongs to root.
@@ -118,7 +136,7 @@ func (s *Sprites) Serve(ctx context.Context, name, script string, port int) (str
 	if err != nil {
 		return "", err
 	}
-	if err := s.call(ctx, "POST", "/sprites/"+name+"/services/http/restart", struct{}{}, nil); err != nil {
+	if err := s.service(ctx, name, "restart"); err != nil {
 		return "", err
 	}
 	var raw json.RawMessage
